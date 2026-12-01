@@ -2,13 +2,11 @@ import CommonCrypto
 import CryptoKit
 import Foundation
 import Security
-import UniformTypeIdentifiers
 
 enum CipherMode: Equatable, Sendable {
     case encrypt
     case decrypt
 
-    static let contentType = UTType(exportedAs: "local.filedesk.encrypted", conformingTo: .data)
     static let fileExtension = "filedesk"
 
     var title: String {

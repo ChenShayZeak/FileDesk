@@ -22,10 +22,38 @@ struct FileNotice: Identifiable {
 
 @MainActor
 @Observable
+final class BrowserLibrary {
+    let preferences: UserDefaults
+    let fileSystem = FileSystem()
+    let encryptedFiles = EncryptedFileSessions()
+    var recentFiles: [RecentFile] {
+        didSet { RecentFile.save(recentFiles, to: preferences) }
+    }
+    var recentPaths: [String] {
+        didSet { preferences.set(recentPaths, forKey: "recentPaths") }
+    }
+    var customFavorites: [Favorite] {
+        didSet { preferences.set(customFavorites.map { $0.url.path }, forKey: "favorites") }
+    }
+
+    init(preferences: UserDefaults) {
+        self.preferences = preferences
+        recentFiles = RecentFile.load(from: preferences)
+        recentPaths = preferences.stringArray(forKey: "recentPaths") ?? []
+        customFavorites = (preferences.stringArray(forKey: "favorites") ?? []).map {
+            let url = URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL
+            return Favorite(url: url, title: FileManager.default.displayName(atPath: $0), symbol: "bookmark")
+        }
+    }
+}
+
+@MainActor
+@Observable
 final class BrowserModel {
-    private let fileSystem = FileSystem()
-    private let encryptedFiles = EncryptedFileSessions()
-    private let preferences: UserDefaults
+    private let library: BrowserLibrary
+    private var preferences: UserDefaults { library.preferences }
+    private var fileSystem: FileSystem { library.fileSystem }
+    private var encryptedFiles: EncryptedFileSessions { library.encryptedFiles }
     private let home: URL
     private var history: [URL] = []
     private var historyIndex = 0
@@ -33,15 +61,14 @@ final class BrowserModel {
     private var allItems: [FileItem] = []
 
     private(set) var directory: URL
-    private(set) var recentPaths: [String] {
-        didSet { preferences.set(recentPaths, forKey: "recentPaths") }
-    }
+    var recentPaths: [String] { library.recentPaths }
     private var recentFiles: [RecentFile] {
-        didSet { RecentFile.save(recentFiles, to: preferences) }
+        get { library.recentFiles }
+        set { library.recentFiles = newValue }
     }
     var recentFilePaths: [String] { recentFiles.map(\.path) }
     private(set) var items: [FileItem] = []
-    private(set) var customFavorites: [Favorite] = []
+    var customFavorites: [Favorite] { library.customFavorites }
     private(set) var isLoading = false
     private(set) var isWorking = false
     private(set) var updateStage: UpdateStage?
@@ -115,20 +142,18 @@ final class BrowserModel {
         }
     }
 
-    init(preferences: UserDefaults = .standard) {
-        self.preferences = preferences
+    convenience init(preferences: UserDefaults = .standard) {
+        self.init(library: BrowserLibrary(preferences: preferences))
+    }
+
+    init(library: BrowserLibrary) {
+        self.library = library
         let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
         self.home = home
         directory = home
-        recentPaths = preferences.stringArray(forKey: "recentPaths") ?? []
-        recentFiles = RecentFile.load(from: preferences)
-        showHidden = preferences.object(forKey: "showHidden") as? Bool ?? true
         history = [home]
-        sort = preferences.string(forKey: "sort").flatMap(FileSort.init(rawValue:)) ?? .name
-        customFavorites = (preferences.stringArray(forKey: "favorites") ?? []).map {
-            let url = URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL
-            return Favorite(url: url, title: url.lastPathComponent, symbol: "bookmark")
-        }
+        showHidden = library.preferences.object(forKey: "showHidden") as? Bool ?? true
+        sort = library.preferences.string(forKey: "sort").flatMap(FileSort.init(rawValue:)) ?? .name
     }
 
     var standardFavorites: [Favorite] {
@@ -190,6 +215,15 @@ final class BrowserModel {
         } else {
             url = FileSystem.folderURL(path, relativeTo: directory)
         }
+        guard showFileLocation(url) else { return false }
+        let visited = directory.path
+        if recentPaths.first != visited {
+            library.recentPaths = [visited] + recentPaths.filter { $0 != visited }
+        }
+        return true
+    }
+
+    private func showFileLocation(_ url: URL) -> Bool {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return false }
         let target = URL(fileURLWithPath: url.path, isDirectory: isDirectory.boolValue).standardizedFileURL
@@ -203,19 +237,15 @@ final class BrowserModel {
             if !query.isEmpty { query = "" }
             refresh(animateVisibility: false, selecting: file)
         }
-        let visited = directory.path
-        if recentPaths.first != visited {
-            recentPaths = [visited] + recentPaths.filter { $0 != visited }
-        }
         return true
     }
 
     func removeRecentPath(_ path: String) {
-        recentPaths.removeAll { $0 == path }
+        library.recentPaths.removeAll { $0 == path }
     }
 
-    func openExternalURL(_ url: URL, decrypt: (FileItem) -> Void) {
-        if url.isFileURL {
+    func openExternalURL(_ url: URL, asFileViewer: Bool = false, decrypt: (FileItem) -> Void) {
+        if url.isFileURL, ["", "localhost"].contains(url.host ?? "") {
             let item = FileSystem.item(at: url).checkingEncryption()
             if item.isFolder {
                 navigate(to: item.url)
@@ -226,6 +256,7 @@ final class BrowserModel {
                 decrypt(item)
                 return
             }
+            if asFileViewer, showFileLocation(url) { return }
         }
         notice = FileNotice(title: String(localized: "无法打开项目"), message: String(localized: "请选择普通文件夹或 .filedesk 加密文件。"))
     }
@@ -278,30 +309,6 @@ final class BrowserModel {
         isWorking = false
         alert.addButton(withTitle: String(localized: "好"))
         alert.runModal()
-    }
-
-    func setDefaultApp(_ app: URL?, for type: UTType) async {
-        guard let app, app.pathExtension == "app" else {
-            notice = FileNotice(title: String(localized: "无法设置默认应用"), message: String(localized: "请从应用程序包启动文件桌，并确认目标应用存在。"))
-            return
-        }
-        do {
-            try await NSWorkspace.shared.setDefaultApplication(at: app, toOpen: type)
-            let kind = type == .folder ? String(localized: "文件夹") : String(localized: ".filedesk 文件")
-            status = String(localized: "\(kind)默认使用「\(FileManager.default.displayName(atPath: app.path))」打开")
-        } catch {
-            guard type == .folder else {
-                notice = FileNotice(title: String(localized: "未能更改默认打开方式"), message: error.localizedDescription)
-                return
-            }
-            let current = NSWorkspace.shared.urlForApplication(toOpen: .folder)
-            let currentName = current.map { FileManager.default.displayName(atPath: $0.path) }
-            let detail = currentName.map { String(localized: "当前默认应用为「\($0)」。") } ?? ""
-            notice = FileNotice(
-                title: String(localized: "未能更改文件夹的默认应用"),
-                message: String(localized: "\(detail)macOS 未接受此次更改。你仍可在文件桌中按 ⌘⇧G 输入路径打开文件夹。")
-            )
-        }
     }
 
     func goBack() {
@@ -393,11 +400,10 @@ final class BrowserModel {
     func toggleFavorite() {
         guard canFavorite else { return }
         if let index = customFavorites.firstIndex(where: { $0.url.path == directory.path }) {
-            customFavorites.remove(at: index)
+            library.customFavorites.remove(at: index)
         } else {
-            customFavorites.append(Favorite(url: directory, title: directoryTitle, symbol: "bookmark"))
+            library.customFavorites.append(Favorite(url: directory, title: directoryTitle, symbol: "bookmark"))
         }
-        preferences.set(customFavorites.map { $0.url.path }, forKey: "favorites")
     }
 
     func open(_ item: FileItem, with openFile: (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
@@ -651,7 +657,7 @@ final class BrowserModel {
             workingMessage = String(localized: "正在准备 7-Zip 并解压…")
         }
         isWorking = true
-        Task { [weak self, fileSystem] in
+        Task { [fileSystem] in
             let result = await fileSystem.perform(operation) { source, target in
                 let alert = NSAlert()
                 alert.alertStyle = .warning
@@ -661,7 +667,6 @@ final class BrowserModel {
                 alert.addButton(withTitle: String(localized: "替换")).hasDestructiveAction = true
                 return alert.runModal() == .alertSecondButtonReturn
             }
-            guard let self else { return }
             isWorking = false
             workingMessage = String(localized: "正在处理文件…")
             if let undoManager, !result.undoableTrash.isEmpty {

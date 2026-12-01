@@ -44,7 +44,7 @@ struct BrowserView: View {
                 model.notice = FileNotice(title: String(localized: "暂时无法打开项目"), message: String(localized: "请先完成当前操作，然后重新打开「\(url.lastPathComponent)」。"))
                 return
             }
-            model.openExternalURL(url, decrypt: crypt)
+            model.openExternalURL(url, asFileViewer: FileViewerPreference.isEnabled, decrypt: crypt)
         }
         .task(id: model.copiedPathsID) {
             guard let id = model.copiedPathsID else { return }
@@ -462,21 +462,6 @@ struct BrowserView: View {
                 Button("选择文件夹…") { model.chooseDirectory() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
                 SettingsLink { Label("设置…", systemImage: "gearshape") }
-                Menu("默认打开方式") {
-                    Button("文件夹用文件桌打开…") {
-                        Task { await model.setDefaultApp(Bundle.main.bundleURL, for: .folder) }
-                    }
-                    Button("文件夹用访达打开…") {
-                        Task {
-                            let finder = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder")
-                            await model.setDefaultApp(finder, for: .folder)
-                        }
-                    }
-                    Divider()
-                    Button(".filedesk 文件用文件桌打开…") {
-                        Task { await model.setDefaultApp(Bundle.main.bundleURL, for: CipherMode.contentType) }
-                    }
-                }
                 Divider()
                 Button("粘贴文件", action: model.paste)
                     .disabled(model.isWorking || model.readError != nil)

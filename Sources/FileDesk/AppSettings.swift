@@ -87,6 +87,9 @@ struct AppSettings: View {
     @Environment(\.self) private var environment
     @State private var language = AppLanguage.selection(in: .standard, domain: Bundle.main.bundleIdentifier ?? "")
 
+    @State private var fileViewer = FileViewerPreference.isEnabled
+    @State private var viewerError = false
+
     var body: some View {
         Form {
             Section {
@@ -121,7 +124,21 @@ struct AppSettings: View {
                     }
                 ), supportsOpacity: false)
             }
+            Section {
+                Toggle("将文件桌设置为默认", isOn: Binding(
+                    get: { fileViewer },
+                    set: { enabled in
+                        guard let id = Bundle.main.bundleIdentifier else { return }
+                        viewerError = !FileViewerPreference.setEnabled(enabled, for: id, preferences: .standard)
+                        fileViewer = FileViewerPreference.isEnabled
+                    }
+                ))
+            } footer: {
+                Text("适用于使用系统文件查看器的 App。更改后可能需要重新打开来源 App。")
+            }
         }
+        .onAppear { fileViewer = FileViewerPreference.isEnabled }
+        .alert("未能更改系统文件查看器", isPresented: $viewerError) { Button("好") {} }
         .formStyle(.grouped)
         .frame(width: 390)
         .fixedSize(horizontal: false, vertical: true)

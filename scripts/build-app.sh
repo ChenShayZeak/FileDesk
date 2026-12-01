@@ -14,7 +14,10 @@ fi
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$project_dir"
 
-swift build -c release
+# SwiftUI uses the linked SDK version to route external events at launch.
+minimum_macos="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' scripts/Info.plist)"
+macos_sdk="$(xcrun --sdk macosx --show-sdk-version)"
+swift build -c release -Xlinker -platform_version -Xlinker macos -Xlinker "$minimum_macos" -Xlinker "$macos_sdk"
 binary_dir="$(swift build -c release --show-bin-path)"
 mkdir -p dist
 stage="$(mktemp -d "$project_dir/dist/.build.XXXXXX")"

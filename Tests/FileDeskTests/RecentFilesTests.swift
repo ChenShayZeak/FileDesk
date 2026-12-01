@@ -4,6 +4,33 @@ import XCTest
 
 final class RecentFilesTests: XCTestCase {
     @MainActor
+    func testWindowsShareSidebarWithoutSharingNavigationOrSelection() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("sample.txt")
+        try Data().write(to: file)
+        let suite = UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let library = BrowserLibrary(preferences: preferences)
+        let first = BrowserModel(library: library)
+        let second = BrowserModel(library: library)
+        let initial = second.directory
+        XCTAssertTrue(first.goToFolder(root.path))
+        first.toggleFavorite()
+        first.open(FileSystem.item(at: file), with: { _ in true })
+        first.selectItem(file, modifiers: [])
+        XCTAssertEqual(second.directory, initial)
+        XCTAssertTrue(second.selection.isEmpty)
+        XCTAssertEqual(second.customFavorites.map(\.url), [first.directory])
+        XCTAssertEqual(second.recentPaths, [first.directory.path])
+        XCTAssertEqual(second.recentFilePaths, [file.standardizedFileURL.path])
+        second.removeRecentFile(file.standardizedFileURL.path)
+        XCTAssertTrue(first.recentFilePaths.isEmpty)
+    }
+
+    @MainActor
     func testTrashingFolderClearsOnlyItsRecentsEvenAfterPartialFailure() async throws {
         let manager = FileManager.default
         let suite = UUID().uuidString

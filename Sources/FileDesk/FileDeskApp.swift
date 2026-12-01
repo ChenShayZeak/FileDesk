@@ -4,27 +4,17 @@ import SwiftUI
 @main
 @MainActor
 struct FileDeskApp: App {
-    @Environment(\.openWindow) private var openWindow
     @NSApplicationDelegateAdaptor(FileDeskAppDelegate.self) private var appDelegate
     @AppStorage("browserTheme") private var theme = BrowserTheme.violet
     @AppStorage("browserCustomColor") private var customColorData = Data()
     @AppStorage("browserAppearance") private var appearance = AppAppearance.system
-    @State private var model = BrowserModel()
 
     var body: some Scene {
-        @Bindable var model = model
-        Window("文件桌", id: "file-desk") {
-            BrowserView(model: model)
-                .background { MainWindowCloseButton() }
+        WindowGroup("文件桌", id: "file-desk") {
+            BrowserWindow(appDelegate: appDelegate)
                 .environment(\.browserAccent, theme.color(customData: customColorData))
                 .tint(theme.color(customData: customColorData))
                 .frame(minWidth: 820, minHeight: 540)
-                .handlesExternalEvents(preferring: ["file:"], allowing: ["file:"])
-                .task {
-                    appDelegate.model = model
-                    model.refresh()
-                    await model.refreshRecentFiles()
-                }
         }
         .defaultSize(width: 1120, height: 720)
         .windowStyle(.hiddenTitleBar)
@@ -32,24 +22,7 @@ struct FileDeskApp: App {
             NSApp.appearance = appearance.nativeAppearance
         }
         .handlesExternalEvents(matching: ["file:"])
-        .commands {
-            CommandGroup(after: .appInfo) {
-                Button("设为默认文件夹浏览器…") {
-                    Task { await model.setDefaultApp(Bundle.main.bundleURL, for: .folder) }
-                }
-            }
-            CommandGroup(after: .toolbar) {
-                Toggle("显示隐藏文件", isOn: $model.showHidden)
-                    .keyboardShortcut(".", modifiers: [.command, .shift])
-            }
-            CommandGroup(after: .help) {
-                Button("检查更新…") {
-                    openWindow(id: "file-desk")
-                    Task { await model.checkForUpdate() }
-                }
-                .disabled(model.isWorking || model.session != nil)
-            }
-        }
+        .commands { BrowserCommands(appDelegate: appDelegate) }
 
         Settings {
             AppSettings(theme: $theme, customColorData: $customColorData, appearance: $appearance)
@@ -58,49 +31,95 @@ struct FileDeskApp: App {
     }
 }
 
-private struct MainWindowCloseButton: NSViewRepresentable {
-    func makeNSView(context: Context) -> WindowAttachment { WindowAttachment() }
-    func updateNSView(_ view: WindowAttachment, context: Context) {}
+private struct BrowserFocusKey: FocusedValueKey {
+    typealias Value = BrowserModel
+}
 
-    final class WindowAttachment: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard let button = window?.standardWindowButton(.closeButton) else { return }
-            button.target = self
-            button.action = #selector(minimizeBrowser)
-        }
+private extension FocusedValues {
+    var fileBrowser: BrowserModel? {
+        get { self[BrowserFocusKey.self] }
+        set { self[BrowserFocusKey.self] = newValue }
+    }
+}
 
-        @objc private func minimizeBrowser() {
-            guard let window else { return }
-            if window.styleMask.contains(.fullScreen) {
-                // AppKit can minimize the window once it has left its full-screen Space.
-                NotificationCenter.default.removeObserver(self, name: NSWindow.didExitFullScreenNotification, object: window)
-                NotificationCenter.default.addObserver(self, selector: #selector(didExitFullScreen(_:)),
-                                                       name: NSWindow.didExitFullScreenNotification, object: window)
-                window.toggleFullScreen(nil)
-            } else {
-                window.miniaturize(nil)
+@MainActor
+private struct BrowserWindow: View {
+    let appDelegate: FileDeskAppDelegate
+    @State private var model: BrowserModel
+    @Environment(\.openWindow) private var openWindow
+
+    init(appDelegate: FileDeskAppDelegate) {
+        self.appDelegate = appDelegate
+        _model = State(initialValue: BrowserModel(library: appDelegate.library))
+    }
+
+    var body: some View {
+        BrowserView(model: model)
+            .focusedSceneValue(\.fileBrowser, model)
+            .task {
+                appDelegate.models.add(model)
+                appDelegate.openBrowser = { [openWindow] in openWindow(id: "file-desk") }
+                if !model.isLoading { model.refresh() }
+                if let action = appDelegate.pendingCommand {
+                    appDelegate.pendingCommand = nil
+                    action(model)
+                }
+                await model.refreshRecentFiles()
             }
-        }
+    }
+}
 
-        @objc private func didExitFullScreen(_ notification: Notification) {
-            guard let window = notification.object as? NSWindow else { return }
-            NotificationCenter.default.removeObserver(self, name: notification.name, object: window)
-            window.miniaturize(nil)
+@MainActor
+private struct BrowserCommands: Commands {
+    let appDelegate: FileDeskAppDelegate
+    @FocusedValue(\.fileBrowser) private var model
+    @Environment(\.openWindow) private var openWindow
+
+    private func withBrowser(_ action: @escaping (BrowserModel) -> Void) {
+        if let model { action(model) }
+        else {
+            appDelegate.pendingCommand = action
+            openWindow(id: "file-desk")
+        }
+    }
+
+    var body: some Commands {
+        CommandGroup(after: .toolbar) {
+            Toggle("显示隐藏文件", isOn: Binding(get: { model?.showHidden ?? false },
+                                               set: { model?.showHidden = $0 }))
+                .disabled(model == nil)
+                .keyboardShortcut(".", modifiers: [.command, .shift])
+        }
+        CommandGroup(after: .help) {
+            Button("检查更新…") {
+                withBrowser { model in Task { await model.checkForUpdate() } }
+            }
+            .disabled(appDelegate.models.allObjects.contains { $0.isWorking || $0.session != nil })
         }
     }
 }
 
 @MainActor
 final class FileDeskAppDelegate: NSObject, NSApplicationDelegate {
-    weak var model: BrowserModel?
+    let library = BrowserLibrary(preferences: .standard)
+    let models = NSHashTable<BrowserModel>.weakObjects()
+    var pendingCommand: ((BrowserModel) -> Void)?
+    var openBrowser: (() -> Void)?
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows visible: Bool) -> Bool {
+        if visible { return true }
+        openBrowser?()
+        return false
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.servicesProvider = self
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        Task { await model?.refreshRecentFiles() }
+        Task { await models.allObjects.first?.refreshRecentFiles() }
     }
 
     @objc(openFolderInFileDesk:userData:error:)
@@ -128,9 +147,10 @@ final class FileDeskAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model else { return .terminateNow }
-        if model.isWorking { return .terminateCancel }
-        guard model.session != nil else { return .terminateNow }
+        let browsers = models.allObjects
+        if browsers.contains(where: { $0.isWorking }) { return .terminateCancel }
+        // All windows share the single active decrypted-file session.
+        guard let model = browsers.first(where: { $0.session != nil }) else { return .terminateNow }
         if model.isEditingExternally {
             model.explainExternalQuit()
             return .terminateCancel

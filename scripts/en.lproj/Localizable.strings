@@ -1,12 +1,8 @@
 "\n另有 %lld 个项目操作失败。" = "\nAdditional failures: %lld.";
 " 解压" = " Extracted";
-"%@macOS 未接受此次更改。你仍可在文件桌中按 ⌘⇧G 输入路径打开文件夹。" = "%@macOS declined the change. You can still open a folder by entering its path with ⇧⌘G in FileDesktop.";
 "%@「%@」" = "%1$@ “%2$@”";
-"%@默认使用「%@」打开" = "Default app for %1$@: %2$@";
 "%@（%lld 项）" = "%1$@ (%2$lld)";
 "%lld 个项目" = "Items: %lld";
-".filedesk 文件" = ".filedesk File";
-".filedesk 文件用文件桌打开…" = "Open .filedesk Files with FileDesktop…";
 "7-Zip 安装包校验失败，请重新下载。" = "The downloaded 7-Zip package failed verification. Download it again.";
 "7-Zip 官方安装包下载失败，请检查网络并重试。" = "Couldn’t download 7-Zip from its official source. Check your connection and try again.";
 "GitHub 仓库尚未发布正式版本标签。当前版本为 %@。" = "There are no stable version tags on GitHub yet. You have version %@.";
@@ -87,7 +83,6 @@
 "常用位置" = "Locations";
 "应用包中的文件桌标识或版本信息无效，请从「应用程序」重新打开文件桌。" = "The app identifier or version is invalid. Reopen FileDesktop from Applications.";
 "应用程序" = "Applications";
-"当前默认应用为「%@」。" = "The current default is “%@”. ";
 "快速预览" = "Quick Look";
 "我的收藏" = "Favorites";
 "打开" = "Open";
@@ -107,8 +102,6 @@
 "文件大小" = "File Size";
 "文件夹" = "Folder";
 "文件夹为空" = "Empty Folder";
-"文件夹用文件桌打开…" = "Open Folders with FileDesktop…";
-"文件夹用访达打开…" = "Open Folders with Finder…";
 "文件已在该文件夹中。" = "The file is already in that folder.";
 "文件操作" = "File Actions";
 "文件操作失败" = "File Operation Failed";
@@ -124,7 +117,6 @@
 "无法复制路径" = "Couldn’t Copy Path";
 "无法打开项目" = "Couldn’t Open Item";
 "无法生成加密密钥。" = "Couldn’t generate an encryption key.";
-"无法设置默认应用" = "Couldn’t Set Default App";
 "无法读取文件夹" = "Couldn’t Read Folder";
 "无法预览此文件。可用默认应用打开。" = "Preview unavailable. You can open this file in its default app.";
 "旧密码" = "Current Password";
@@ -137,8 +129,6 @@
 "最近修改" = "Last Modified";
 "未找到 7-Zip。文件桌可以从 7-Zip 官方 GitHub 下载并校验安装包，安装到当前用户的应用支持目录，然后继续解压「%@」。" = "FileDesktop couldn’t find 7-Zip. Download and verify the official package from GitHub, install it in your Application Support folder, and extract “%@”?";
 "未添加" = "None";
-"未能更改文件夹的默认应用" = "Couldn’t Change the Default Folder App";
-"未能更改默认打开方式" = "Couldn’t Change Default App";
 "未选择项目" = "Nothing Selected";
 "构建出的应用与选定版本不匹配。" = "The built app does not match the selected version.";
 "标签" = "Tags";
@@ -178,10 +168,8 @@
 "解密并打开" = "Decrypt and Open";
 "解密文件" = "Decrypt File";
 "解密文件…" = "Decrypt File…";
-"设为默认文件夹浏览器…" = "Set as Default Folder Browser…";
 "试试其他文件名或标签。" = "Try another name or tag.";
 "详细信息" = "Details";
-"请从应用程序包启动文件桌，并确认目标应用存在。" = "Launch FileDesktop from its application bundle and check that the target app exists.";
 "请先关闭当前解密会话。" = "Close the current decrypted file first.";
 "请先在这里或访达中复制文件。" = "Copy files in FileDesktop or Finder first.";
 "请先完成当前操作，然后重新打开「%@」。" = "Finish the current operation, then reopen “%@”.";
@@ -208,7 +196,6 @@
 "隐藏" = "Hidden";
 "隐藏历史路径" = "Hide Path History";
 "隐藏详细信息" = "Hide Details";
-"默认打开方式" = "Default Apps";
 "在终端中打开当前文件夹" = "Open Current Folder in Terminal";
 "无法打开终端" = "Couldn’t Open Terminal";
 "未找到系统终端应用。" = "The Terminal app could not be found.";
@@ -267,3 +254,6 @@
 "已还原 %lld 个项目" = "Restored %lld item(s)";
 "共享…" = "Share…";
 "未能移动拖入的项目，请重试。" = "Couldn’t move the dropped items. Try again.";
+"将文件桌设置为默认" = "Set FileDesktop as Default";
+"适用于使用系统文件查看器的 App。更改后可能需要重新打开来源 App。" = "Applies to apps that use the system file viewer. You may need to reopen the other app after changing this setting.";
+"未能更改系统文件查看器" = "Could not change the system file viewer";

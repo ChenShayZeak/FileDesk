@@ -472,6 +472,28 @@ final class FileOperationsTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testFileViewerSelectsHiddenFileWithoutRecordingGoToHistory() async throws {
+        let folder = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent(".报告 1.txt")
+        try Data().write(to: file)
+        let domain = UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { preferences.removePersistentDomain(forName: domain) }
+        preferences.set(false, forKey: "showHidden")
+        let model = BrowserModel(preferences: preferences)
+        let history = model.recentPaths
+        model.openExternalURL(file, asFileViewer: true) { _ in XCTFail("定位文件不应要求解密") }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while model.isLoading && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(model.directory, folder.standardizedFileURL)
+        XCTAssertEqual(model.selection, [file.standardizedFileURL])
+        XCTAssertEqual(model.fileToScrollTo, file.standardizedFileURL)
+        XCTAssertEqual(model.recentPaths, history)
+        XCTAssertFalse(model.showHidden)
+    }
+
     func testReadOnlySessionRemovesCopyWithoutReplacingCiphertext() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

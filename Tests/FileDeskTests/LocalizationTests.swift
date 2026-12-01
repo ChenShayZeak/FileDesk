@@ -39,9 +39,10 @@ final class LocalizationTests: XCTestCase {
         let count = 12
         XCTAssertEqual(String(localized: "已复制 \(count) 条路径", bundle: english), "Paths copied: 12")
         XCTAssertEqual(String(localized: "已复制 \(count) 条路径", bundle: chinese), "已复制 12 条路径")
-        let kind = "Folders"
-        let app = "FileDesktop"
-        XCTAssertEqual(String(localized: "\(kind)默认使用「\(app)」打开", bundle: english),
-                       "Default app for Folders: FileDesktop")
+        let encrypted = "report.txt.filedesk"
+        let original = "report.txt"
+        XCTAssertEqual(String(localized: "已生成「\(encrypted)」。请选择是否保留原文件「\(original)」。", bundle: english),
+                       "Created “report.txt.filedesk”. Choose whether to keep the unencrypted original, “report.txt”.")
+        XCTAssertEqual(String(localized: "将文件桌设置为默认", bundle: english), "Set FileDesktop as Default")
     }
 }
