@@ -403,6 +403,7 @@ struct BrowserView: View {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut("f", modifiers: .command)
+                .disabled(browserDialogPresented || model.preview != nil)
                 .accessibilityLabel("聚焦搜索")
                 TextField("搜索文件名或标签", text: $model.query)
                     .textFieldStyle(.plain)

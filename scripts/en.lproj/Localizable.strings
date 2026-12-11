@@ -257,3 +257,7 @@
 "将文件桌设置为默认" = "Set FileDesktop as Default";
 "适用于使用系统文件查看器的 App。更改后可能需要重新打开来源 App。" = "Applies to apps that use the system file viewer. You may need to reopen the other app after changing this setting.";
 "未能更改系统文件查看器" = "Could not change the system file viewer";
+"查找" = "Find";
+"关闭" = "Close";
+"是否保存对文本的修改？" = "Save changes to this text?";
+"不保存并关闭" = "Close Without Saving";

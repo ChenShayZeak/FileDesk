@@ -586,7 +586,7 @@ final class BrowserModel {
         isWorking = true
         defer { isWorking = false }
         do {
-            if let draft = modifiedSessionDraft {
+            if let draft = session.modifiedDraft(sessionDraft) {
                 try await encryptedFiles.saveDraft(draft)
             }
             if NSWorkspace.shared.open(session.file) {
@@ -609,7 +609,7 @@ final class BrowserModel {
         defer { isWorking = false }
         do {
             let changed = try await encryptedFiles.close(
-                draft: modifiedSessionDraft,
+                draft: session?.modifiedDraft(sessionDraft),
                 discardingChanges: discardingChanges
             )
             self.session = nil
@@ -626,12 +626,6 @@ final class BrowserModel {
 
     func explainExternalQuit() {
         sessionError = String(localized: "请在编辑应用中保存并关闭文件，再点「保存并关闭」。")
-    }
-
-    private var modifiedSessionDraft: String? {
-        guard let draft = sessionDraft, let original = session?.text,
-              !draft.utf8.elementsEqual(original.utf8) else { return nil }
-        return draft
     }
 
     private func restoreFromTrash(_ items: [FileSystem.TrashedItem]) {

@@ -8,6 +8,11 @@ struct EncryptedFileSession: Identifiable, Sendable {
     let text: String?
 
     var title: String { file.lastPathComponent }
+
+    func modifiedDraft(_ draft: String?) -> String? {
+        guard let draft, let text, !draft.utf8.elementsEqual(text.utf8) else { return nil }
+        return draft
+    }
 }
 
 enum EncryptedSessionError: LocalizedError {

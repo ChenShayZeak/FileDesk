@@ -620,6 +620,31 @@ final class FileOperationsTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source), initialContents)
     }
 
+    func testTextPreviewDetectsUnsavedChangesByFileContents() {
+        let session = EncryptedFileSession(id: UUID(), file: URL(fileURLWithPath: "/note.txt"), text: "café")
+        XCTAssertNil(session.modifiedDraft(nil))
+        XCTAssertNil(session.modifiedDraft("café"))
+        XCTAssertEqual(session.modifiedDraft(""), "")
+        XCTAssertEqual(session.modifiedDraft("edited"), "edited")
+        XCTAssertNotNil(session.modifiedDraft("cafe\u{301}"))
+    }
+
+    func testCancelTextPreviewDiscardsDraftAndRemovesTemporaryCopy() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("note.txt")
+        try Data("Original".utf8).write(to: source)
+        let encrypted = try await encrypt(source, password: "password")
+        let ciphertext = try Data(contentsOf: encrypted)
+        let session = try await sessions.open(encrypted, password: "password")
+
+        let updated = try await sessions.close(draft: "Edited", discardingChanges: true)
+
+        XCTAssertFalse(updated)
+        XCTAssertEqual(try Data(contentsOf: encrypted), ciphertext)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: session.file.path))
+    }
+
     func testWritebackConflictRetainsBothNewCiphertextAndOpenDraft() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
