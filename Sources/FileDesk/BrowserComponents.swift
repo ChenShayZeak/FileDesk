@@ -172,6 +172,7 @@ struct ToolButton: View {
 struct FileInspector: View {
     @Environment(\.browserAccent) private var accent
     let items: [FileItem]
+    let showsCreationDate: Bool
     let isWorking: Bool
     let open: (FileItem) -> Void
     let preview: (FileItem) -> Void
@@ -189,6 +190,9 @@ struct FileInspector: View {
                 if items.count == 1, let item = items.first {
                     glyph(item.symbol, title: item.name, detail: item.kind)
                     VStack(alignment: .leading, spacing: 11) {
+                        if showsCreationDate, let created = item.created {
+                            info(String(localized: "创建时间"), created.formatted(date: .abbreviated, time: .shortened))
+                        }
                         if let modified = item.modified {
                             info(String(localized: "修改日期"), modified.formatted(date: .abbreviated, time: .shortened))
                         }

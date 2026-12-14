@@ -11,6 +11,7 @@ struct FileItem: Identifiable, Sendable {
     let tags: [String]
     let size: Int?
     let modified: Date?
+    let created: Date?
     let fileExtension: String
 
     var id: URL { url }
@@ -53,6 +54,7 @@ struct FileSort: SortComparator {
     enum Field: String, CaseIterable {
         case name = "名称"
         case modified = "最近修改"
+        case created = "创建时间"
         case size = "文件大小"
         case kind = "种类"
     }
@@ -64,7 +66,7 @@ struct FileSort: SortComparator {
 
     init(_ field: Field, order: SortOrder? = nil) {
         self.field = field
-        self.order = order ?? (field == .modified || field == .size ? .reverse : .forward)
+        self.order = order ?? (field == .modified || field == .created || field == .size ? .reverse : .forward)
     }
 
     func compare(_ lhs: FileItem, _ rhs: FileItem) -> ComparisonResult {
@@ -74,6 +76,8 @@ struct FileSort: SortComparator {
         switch field {
         case .modified:
             result = (first.modified ?? .distantPast).compare(second.modified ?? .distantPast)
+        case .created:
+            result = (first.created ?? .distantPast).compare(second.created ?? .distantPast)
         case .size:
             let firstSize = first.size ?? -1
             let secondSize = second.size ?? -1
@@ -171,7 +175,7 @@ actor FileSystem {
     private let manager = FileManager()
     private static let keys: Set<URLResourceKey> = [
         .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .localizedTypeDescriptionKey,
-        .fileSizeKey, .contentModificationDateKey, .isRegularFileKey, .isHiddenKey
+        .fileSizeKey, .contentModificationDateKey, .creationDateKey, .isRegularFileKey, .isHiddenKey
     ]
 
     static func folderURL(_ path: String, relativeTo directory: URL) -> URL {
@@ -296,6 +300,7 @@ actor FileSystem {
             tags: tags ?? [],
             size: isFolder ? nil : values?.fileSize,
             modified: values?.contentModificationDate,
+            created: values?.creationDate,
             fileExtension: url.pathExtension.lowercased()
         )
     }

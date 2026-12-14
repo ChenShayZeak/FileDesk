@@ -72,6 +72,34 @@ final class FileOperationsTests: XCTestCase {
         XCTAssertTrue(source.draggingSession(session, sourceOperationMaskFor: .withinApplication).contains(.move))
     }
 
+    @MainActor
+    func testNativeImageDragOffersOriginalBytesAndFileURL() throws {
+        let folder = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        for (format, type) in [(NSBitmapImageRep.FileType.png, UTType.png), (.jpeg, .jpeg)] {
+            let url = folder.appendingPathComponent("测试 图片").appendingPathExtension(for: type)
+            let bytes = try XCTUnwrap(bitmap.representation(using: format, properties: [:]))
+            try bytes.write(to: url)
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            let items = FileDragArea.DragView.draggingItems(for: [url], at: .zero)
+            XCTAssertTrue(board.writeObjects(items.compactMap { $0.item as? NSPasteboardWriting }))
+            XCTAssertEqual(board.data(forType: .init(type.identifier)), bytes)
+            if type == .png {
+                let input = NSTextView()
+                input.isRichText = true
+                input.importsGraphics = true
+                XCTAssertTrue(input.readSelection(from: board, type: .png))
+                XCTAssertTrue(input.attributedString().containsAttachments)
+            }
+            XCTAssertEqual(board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], [url])
+            XCTAssertEqual(board.propertyList(forType: .init("NSFilenamesPboardType")) as? [String], [url.path])
+        }
+    }
+
     func testDropBackIntoSourceFolderSkipsOnlyItemsAlreadyThere() async throws {
         let root = try makeDirectory()
         let manager = FileManager.default

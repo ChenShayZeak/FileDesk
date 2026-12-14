@@ -94,7 +94,7 @@ private struct BrowserCommands: Commands {
                 get: { model?.sort.field ?? .name },
                 set: { model?.sort = FileSort($0) }
             )) {
-                ForEach(FileSort.Field.allCases, id: \.self) { field in
+                ForEach(model?.sortFields ?? [], id: \.self) { field in
                     Text(LocalizedStringKey(field.rawValue)).tag(field)
                 }
             }

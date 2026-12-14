@@ -217,11 +217,25 @@ final class BrowserModel {
             refresh(animateVisibility: true)
         }
     }
-    var sort: FileSort = .name {
-        didSet {
-            guard oldValue != sort else { return }
-            preferences.set(sort.field.rawValue, forKey: "sort")
-            preferences.set(sort.order == .reverse, forKey: "sortDescending")
+    var showsCreationDate: Bool {
+        !isSearching && directory.path == URL.downloadsDirectory.path
+    }
+
+    var sortFields: [FileSort.Field] {
+        FileSort.Field.allCases.filter { $0 != .created || showsCreationDate }
+    }
+
+    private var regularSort: FileSort
+    private var downloadsSort: FileSort?
+    var sort: FileSort {
+        get { showsCreationDate ? downloadsSort ?? regularSort : regularSort }
+        set {
+            guard newValue != sort, sortFields.contains(newValue.field) else { return }
+            let key = showsCreationDate ? "downloadsSort" : "sort"
+            if showsCreationDate { downloadsSort = newValue }
+            else { regularSort = newValue }
+            preferences.set(newValue.field.rawValue, forKey: key)
+            preferences.set(newValue.order == .reverse, forKey: key + "Descending")
             refresh()
         }
     }
@@ -237,9 +251,20 @@ final class BrowserModel {
         directory = home
         history = [home]
         showHidden = library.preferences.object(forKey: "showHidden") as? Bool ?? true
-        let field = library.preferences.string(forKey: "sort").flatMap(FileSort.Field.init(rawValue:)) ?? .name
-        let descending = library.preferences.object(forKey: "sortDescending") as? Bool
-        sort = FileSort(field, order: descending.map { $0 ? .reverse : .forward })
+        func savedSort(_ key: String) -> FileSort? {
+            guard let value = library.preferences.string(forKey: key),
+                  let field = FileSort.Field(rawValue: value) else { return nil }
+            let descending = library.preferences.object(forKey: key + "Descending") as? Bool
+            return FileSort(field, order: descending.map { $0 ? .reverse : .forward })
+        }
+        let saved = savedSort("sort") ?? .name
+        regularSort = saved.field == .created ? .name : saved
+        downloadsSort = savedSort("downloadsSort")
+        if saved.field == .created, downloadsSort == nil {
+            downloadsSort = saved
+            library.preferences.set(saved.field.rawValue, forKey: "downloadsSort")
+            library.preferences.set(saved.order == .reverse, forKey: "downloadsSortDescending")
+        }
         library.windows.add(self)
     }
 

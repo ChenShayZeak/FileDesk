@@ -218,7 +218,8 @@ struct BrowserView: View {
                         .clipShape(RoundedRectangle(cornerRadius: panelCornerRadius, style: .continuous))
                     SlidingPanel(axis: .horizontal, progress: showInspector ? 1 : 0) {
                         FileInspector(
-                            items: model.selectedItems, isWorking: model.isWorking,
+                            items: model.selectedItems, showsCreationDate: model.showsCreationDate,
+                            isWorking: model.isWorking,
                             open: open, preview: showPreview, editTags: editTags,
                             crypt: crypt, changePassword: changePassword
                         )
@@ -671,7 +672,14 @@ struct BrowserView: View {
             .help(([!model.isSearching ? item.name : item.url.path] + item.tags).joined(separator: " · "))
         }
         .width(min: 125, ideal: 260)
-        let modifiedColumn = TableColumn("修改时间", sortUsing: FileSort(.modified)) { (item: FileItem) in
+        let createdColumn = TableColumn("创建时间", sortUsing: FileSort(.created)) { (item: FileItem) in
+            Text(item.created?.formatted(date: .numeric, time: .shortened) ?? "—")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .overlay { fileDragArea(for: item) }
+        }
+        .width(min: 97, ideal: 136)
+        let dateColumn = TableColumn("修改时间", sortUsing: FileSort(.modified)) { (item: FileItem) in
             Text(item.modified?.formatted(date: .numeric, time: .shortened) ?? "—")
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -700,13 +708,20 @@ struct BrowserView: View {
                             .help(item.url.deletingLastPathComponent().path)
                     }
                     .width(min: 85, ideal: 180)
-                    modifiedColumn
+                    dateColumn
+                    sizeColumn
+                } rows: { rows }
+            } else if model.showsCreationDate {
+                Table(of: FileItem.self, selection: $model.selection, sortOrder: sortOrder) {
+                    nameColumn
+                    createdColumn
+                    dateColumn
                     sizeColumn
                 } rows: { rows }
             } else {
                 Table(of: FileItem.self, selection: $model.selection, sortOrder: sortOrder) {
                     nameColumn
-                    modifiedColumn
+                    dateColumn
                     sizeColumn
                 } rows: { rows }
             }

@@ -1,4 +1,33 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+// Keep the file URL for file managers. Some editors request the image bytes directly.
+private final class ImageDragWriter: NSObject, NSPasteboardWriting {
+    private let url: NSURL
+    private let imageType: NSPasteboard.PasteboardType
+
+    init?(file: URL) {
+        guard let type = UTType(filenameExtension: file.pathExtension),
+              type == .png || type == .jpeg,
+              let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
+        url = file as NSURL
+        imageType = .init(type.identifier)
+    }
+
+    func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
+        url.writableTypes(for: pasteboard) + [imageType]
+    }
+
+    func writingOptions(forType type: NSPasteboard.PasteboardType, pasteboard: NSPasteboard) -> NSPasteboard.WritingOptions {
+        type == imageType ? .promised : url.writingOptions(forType: type, pasteboard: pasteboard)
+    }
+
+    func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
+        if type == imageType { return try? Data(contentsOf: url as URL, options: .mappedIfSafe) }
+        return url.pasteboardPropertyList(forType: type)
+    }
+}
 
 extension FileItem {
     var dragProvider: NSItemProvider {
@@ -61,7 +90,13 @@ struct FileDragArea: NSViewRepresentable {
         static func draggingItems(for urls: [URL], at location: NSPoint) -> [NSDraggingItem] {
             let frame = NSRect(x: location.x - 16, y: location.y - 16, width: 32, height: 32)
             return urls.map { url in
-                let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+                let writer: NSPasteboardWriting
+                if urls.count == 1, let image = ImageDragWriter(file: url) {
+                    writer = image
+                } else {
+                    writer = url as NSURL
+                }
+                let item = NSDraggingItem(pasteboardWriter: writer)
                 item.draggingFrame = frame
                 item.imageComponentsProvider = {
                     let icon = NSDraggingImageComponent(key: .icon)
