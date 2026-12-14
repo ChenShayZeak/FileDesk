@@ -27,8 +27,11 @@ struct FileItem: Identifiable, Sendable {
     var canEditTags: Bool { isFolder || isRegularFile }
     var isArchive: Bool { isRegularFile && !isEncrypted && ArchiveExtractor.extensions.contains(fileExtension) }
 
-    func matches(_ term: String) -> Bool {
-        name.localizedStandardContains(term) || tags.contains { $0.localizedStandardContains(term) }
+    static let maximumTags = 5
+
+    static func matches(name: String, tags: @autoclosure () -> [String], term: String, tag: String?) -> Bool {
+        if let tag, !tags().contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) { return false }
+        return term.isEmpty || name.localizedStandardContains(term) || tags().contains { $0.localizedStandardContains(term) }
     }
 
     var symbol: String {
@@ -46,33 +49,45 @@ struct FileItem: Identifiable, Sendable {
     }
 }
 
-enum FileSort: String, CaseIterable, Identifiable, Sendable {
-    case name = "名称"
-    case newest = "最近修改"
-    case largest = "文件大小"
-    case kind = "种类"
+struct FileSort: SortComparator {
+    enum Field: String, CaseIterable {
+        case name = "名称"
+        case modified = "最近修改"
+        case size = "文件大小"
+        case kind = "种类"
+    }
 
-    var id: Self { self }
+    let field: Field
+    var order: SortOrder
 
-    func precedes(_ lhs: FileItem, _ rhs: FileItem) -> Bool {
-        if lhs.isFolder != rhs.isFolder { return lhs.isFolder }
-        switch self {
-        case .newest:
-            let first = lhs.modified ?? .distantPast
-            let second = rhs.modified ?? .distantPast
-            if first != second { return first > second }
-        case .largest:
-            let first = lhs.size ?? -1
-            let second = rhs.size ?? -1
-            if first != second { return first > second }
+    static let name = FileSort(.name)
+
+    init(_ field: Field, order: SortOrder? = nil) {
+        self.field = field
+        self.order = order ?? (field == .modified || field == .size ? .reverse : .forward)
+    }
+
+    func compare(_ lhs: FileItem, _ rhs: FileItem) -> ComparisonResult {
+        if lhs.isFolder != rhs.isFolder { return lhs.isFolder ? .orderedAscending : .orderedDescending }
+        let (first, second) = order == .forward ? (lhs, rhs) : (rhs, lhs)
+        let result: ComparisonResult
+        switch field {
+        case .modified:
+            result = (first.modified ?? .distantPast).compare(second.modified ?? .distantPast)
+        case .size:
+            let firstSize = first.size ?? -1
+            let secondSize = second.size ?? -1
+            if firstSize != secondSize { return firstSize < secondSize ? .orderedAscending : .orderedDescending }
+            result = .orderedSame
         case .kind:
-            let order = lhs.kind.localizedStandardCompare(rhs.kind)
-            if order != .orderedSame { return order == .orderedAscending }
+            result = first.kind.localizedStandardCompare(second.kind)
         case .name:
-            break
+            result = first.name.localizedStandardCompare(second.name)
         }
-        let order = lhs.name.localizedStandardCompare(rhs.name)
-        return order == .orderedSame ? lhs.url.path < rhs.url.path : order == .orderedAscending
+        if result != .orderedSame { return result }
+        let nameOrder = lhs.name.localizedStandardCompare(rhs.name)
+        if nameOrder != .orderedSame { return nameOrder }
+        return lhs.url.path.compare(rhs.url.path, options: .literal)
     }
 }
 
@@ -81,7 +96,7 @@ enum FileOperation: Sendable {
     case createFolder(parent: URL, name: String)
     case rename(source: URL, name: String)
     case copy(sources: [URL], destination: URL)
-    case move(sources: [URL], destination: URL)
+    case move(sources: [URL], destination: URL, isDrop: Bool = false)
     case trash(sources: [URL])
     case setHidden(sources: [URL], hidden: Bool)
     case setTags(item: URL, tags: [String])
@@ -133,6 +148,7 @@ private enum FileOperationError: LocalizedError {
     case moveItemsChanged
     case encryptionFilesChanged
     case unsupportedArchive
+    case tooManyTags
 
     var errorDescription: String? {
         switch self {
@@ -143,6 +159,7 @@ private enum FileOperationError: LocalizedError {
         case .destinationExists(let name): String(localized: "目标位置已有同名项目「\(name)」。")
         case .moveItemsChanged: String(localized: "源项目或目标项目已变化，请重新移动。")
         case .encryptionFilesChanged: String(localized: "原文件或加密副本已变化或无法读取，已取消移到废纸篓。")
+        case .tooManyTags: String(localized: "每个项目最多可添加 5 个标签。")
         case .unsupportedArchive: String(localized: "请选择支持的压缩文件。")
         }
     }
@@ -206,10 +223,10 @@ actor FileSystem {
             try Task.checkCancellation()
             items.append(Self.item(at: url))
         }
-        return items.sorted(by: sort.precedes)
+        return items.sorted(using: sort)
     }
 
-    static func search(_ directory: URL, term: String, showHidden: Bool, sort: FileSort,
+    static func search(_ directory: URL, term: String, tag: String? = nil, showHidden: Bool, sort: FileSort,
                 onBatch: @MainActor ([FileItem]) -> Void) async throws -> [FileItem] {
         var options: FileManager.DirectoryEnumerationOptions = [.skipsPackageDescendants]
         if !showHidden { options.insert(.skipsHiddenFiles) }
@@ -228,10 +245,9 @@ actor FileSystem {
         var nextUpdate = ContinuousClock.now
         while let url = entries.nextObject() as? URL {
             try Task.checkCancellation()
-            if !url.lastPathComponent.localizedStandardContains(term) {
-                guard let tags = try? url.resourceValues(forKeys: [.tagNamesKey]).tagNames,
-                      tags.contains(where: { $0.localizedStandardContains(term) }) else { continue }
-            }
+            guard FileItem.matches(name: url.lastPathComponent,
+                                   tags: (try? url.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? [],
+                                   term: term, tag: tag) else { continue }
             matches.append(Self.item(at: url))
             if ContinuousClock.now >= nextUpdate {
                 await onBatch(Array(matches[published...]))
@@ -241,7 +257,7 @@ actor FileSystem {
         }
         if let rootError { throw rootError }
         try Task.checkCancellation()
-        return matches.sorted(by: sort.precedes)
+        return matches.sorted(using: sort)
     }
 
     static func item(at url: URL) -> FileItem {
@@ -322,9 +338,10 @@ actor FileSystem {
                     try copyItem(at: source, to: target)
                 }
             }
-        case .move(let sources, let destination):
+        case .move(let sources, let destination, let isDrop):
             for source in sources {
                 do {
+                    if isDrop && source.standardizedFileURL.path == destination.standardizedFileURL.path { continue }
                     let target = try transferTarget(for: source, in: destination)
                     if entryExists(target) {
                         guard let confirmReplacement else { throw FileOperationError.destinationExists(target.lastPathComponent) }
@@ -343,6 +360,8 @@ actor FileSystem {
                         try manager.moveItem(at: source, to: target)
                     }
                     result.completed += 1
+                } catch FileOperationError.sameFolder where isDrop {
+                    continue
                 } catch {
                     result.failures.append("\(source.lastPathComponent) · \(error.localizedDescription)")
                 }
@@ -371,6 +390,7 @@ actor FileSystem {
         case .setTags(let item, let tags):
             attempt(item.lastPathComponent) {
                 let current = URL(fileURLWithPath: item.path)
+                guard tags.count <= FileItem.maximumTags else { throw FileOperationError.tooManyTags }
                 guard Self.item(at: current).canEditTags else { throw CocoaError(.fileReadUnknown) }
                 try (current as NSURL).setResourceValue(tags, forKey: .tagNamesKey)
             }

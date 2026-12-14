@@ -23,9 +23,13 @@ struct FileNotice: Identifiable {
 @MainActor
 @Observable
 final class BrowserLibrary {
+    let windows = NSHashTable<BrowserModel>.weakObjects()
     let preferences: UserDefaults
     let fileSystem = FileSystem()
     let encryptedFiles = EncryptedFileSessions()
+    var savedTags: [String] {
+        didSet { preferences.set(savedTags, forKey: "savedTags") }
+    }
     var recentFiles: [RecentFile] {
         didSet { RecentFile.save(recentFiles, to: preferences) }
     }
@@ -38,6 +42,7 @@ final class BrowserLibrary {
 
     init(preferences: UserDefaults) {
         self.preferences = preferences
+        savedTags = preferences.stringArray(forKey: "savedTags") ?? []
         recentFiles = RecentFile.load(from: preferences)
         recentPaths = preferences.stringArray(forKey: "recentPaths") ?? []
         customFavorites = (preferences.stringArray(forKey: "favorites") ?? []).map {
@@ -120,13 +125,53 @@ final class BrowserModel {
     private(set) var sessionError: String?
     private(set) var isEditingExternally = false
     var sessionDraft: String?
-    var query = "" {
+    var searchScope: SearchScope = .current {
         didSet {
-            guard searchTerm != oldValue.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-            replaceItems(searchTerm.isEmpty ? allItems : items.filter { $0.matches(searchTerm) })
+            guard searchScope != oldValue, isSearching else { return }
+            replaceItems([])
             refresh()
         }
     }
+    var tagFilter: String? {
+        didSet {
+            if tagFilter != oldValue { updateSearch() }
+        }
+    }
+    private var listedTags: Set<String> = []
+    var availableTags: [String] {
+        var seen: Set<String> = []
+        return (library.savedTags + listedTags.sorted() + [tagFilter].compactMap { $0 })
+            .filter { seen.insert($0.lowercased()).inserted }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    func rememberTag(_ tag: String) {
+        let name = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !library.savedTags.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else { return }
+        library.savedTags.append(name)
+    }
+
+    var query = "" {
+        didSet {
+            guard searchTerm != oldValue.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+            updateSearch()
+        }
+    }
+    var isSearching: Bool { tagFilter != nil || !searchTerm.isEmpty }
+
+    func endSearch() {
+        tagFilter = nil
+        query = ""
+        searchScope = .current
+    }
+
+    private func updateSearch() {
+        replaceItems(isSearching ? items.filter {
+            FileItem.matches(name: $0.name, tags: $0.tags, term: searchTerm, tag: tagFilter)
+        } : allItems)
+        refresh()
+    }
+
     var showHidden: Bool {
         didSet {
             guard showHidden != oldValue else { return }
@@ -137,7 +182,9 @@ final class BrowserModel {
     }
     var sort: FileSort = .name {
         didSet {
-            preferences.set(sort.rawValue, forKey: "sort")
+            guard oldValue != sort else { return }
+            preferences.set(sort.field.rawValue, forKey: "sort")
+            preferences.set(sort.order == .reverse, forKey: "sortDescending")
             refresh()
         }
     }
@@ -153,7 +200,10 @@ final class BrowserModel {
         directory = home
         history = [home]
         showHidden = library.preferences.object(forKey: "showHidden") as? Bool ?? true
-        sort = library.preferences.string(forKey: "sort").flatMap(FileSort.init(rawValue:)) ?? .name
+        let field = library.preferences.string(forKey: "sort").flatMap(FileSort.Field.init(rawValue:)) ?? .name
+        let descending = library.preferences.object(forKey: "sortDescending") as? Bool
+        sort = FileSort(field, order: descending.map { $0 ? .reverse : .forward })
+        library.windows.add(self)
     }
 
     var standardFavorites: [Favorite] {
@@ -169,7 +219,9 @@ final class BrowserModel {
     var searchTerm: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     func searchLocation(of item: FileItem) -> String {
-        let parent = item.url.deletingLastPathComponent().pathComponents.dropFirst(directory.pathComponents.count)
+        let folder = item.url.deletingLastPathComponent()
+        if searchScope == .global { return folder.path }
+        let parent = folder.pathComponents.dropFirst(directory.pathComponents.count)
         return parent.isEmpty ? String(localized: "当前文件夹") : parent.joined(separator: "/")
     }
 
@@ -234,7 +286,7 @@ final class BrowserModel {
             let parent = target.deletingLastPathComponent()
             let file = parent.appendingPathComponent(values?.name ?? target.lastPathComponent, isDirectory: isDirectory.boolValue)
             navigate(to: parent)
-            if !query.isEmpty { query = "" }
+            endSearch()
             refresh(animateVisibility: false, selecting: file)
         }
         return true
@@ -357,10 +409,13 @@ final class BrowserModel {
         let showHidden = self.showHidden
         let sort = self.sort
         let term = searchTerm
+        let tag = tagFilter
+        let scope = searchScope
+        let browsing = !isSearching
         load = Task { [weak self, fileSystem] in
             do {
                 let snapshot: [FileItem]
-                if term.isEmpty {
+                if browsing {
                     if let file, !showHidden {
                         let contents = try await fileSystem.read(directory, showHidden: true, sort: sort)
                         snapshot = contents.filter { !$0.isHidden || $0.url == file }
@@ -372,12 +427,22 @@ final class BrowserModel {
                 } else {
                     try await Task.sleep(for: .milliseconds(180))
                     var visible = Set(self?.items.map(\.id) ?? [])
-                    snapshot = try await FileSystem.search(directory, term: term, showHidden: showHidden, sort: sort) { batch in
+                    let publish: @MainActor ([FileItem]) -> Void = { [weak self] batch in
                         guard !Task.isCancelled, !animateVisibility else { return }
                         self?.items.append(contentsOf: batch.filter { visible.insert($0.id).inserted })
                     }
+                    switch scope {
+                    case .current:
+                        snapshot = try await FileSystem.search(directory, term: term, tag: tag, showHidden: showHidden,
+                                                               sort: sort, onBatch: publish)
+                    case .global:
+                        snapshot = try await FileSystem.searchMac(term: term, tag: tag, showHidden: showHidden,
+                                                                  sort: sort, onBatch: publish)
+                    }
                 }
                 guard !Task.isCancelled, let self else { return }
+                let tags = Set(snapshot.flatMap(\.tags))
+                if browsing { self.listedTags = tags } else { self.listedTags.formUnion(tags) }
                 let animate = animateVisibility && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 withAnimation(animate ? .easeInOut(duration: 0.24) : nil) {
                     self.replaceItems(snapshot)
@@ -389,7 +454,7 @@ final class BrowserModel {
                 isLoading = false
             } catch {
                 guard !Task.isCancelled, let self else { return }
-                if term.isEmpty { allItems = [] }
+                if browsing { allItems = [] }
                 replaceItems([])
                 readError = error.localizedDescription
                 isLoading = false
@@ -530,7 +595,7 @@ final class BrowserModel {
                                          message: String(localized: "未能移动拖入的项目，请重试。"))
                 return
             }
-            self.perform(.move(sources: sources, destination: folder))
+            self.perform(.move(sources: sources, destination: folder, isDrop: true))
         }
         return true
     }
@@ -702,6 +767,14 @@ final class BrowserModel {
                     encryptedCopy: copy
                 )
             }
+            if case let .move(sources, destination, _) = operation, result.completed > 0 {
+                let moved = Set(sources.map(\.standardizedFileURL))
+                for window in library.windows.allObjects where window !== self {
+                    if window.directory == destination.standardizedFileURL || window.items.contains(where: { moved.contains($0.id) }) {
+                        window.refresh()
+                    }
+                }
+            }
             if case .setHidden = operation { refresh(animateVisibility: true) }
             else { refresh() }
         }
@@ -712,8 +785,9 @@ final class BrowserModel {
         allItems = []
         replaceItems([])
         status = nil
-        let wasSearching = !searchTerm.isEmpty
-        query = ""
+        listedTags = []
+        let wasSearching = isSearching
+        endSearch()
         if !wasSearching { refresh() }
     }
 

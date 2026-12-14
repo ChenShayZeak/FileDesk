@@ -62,6 +62,49 @@ final class FileOperationsTests: XCTestCase {
         XCTAssertTrue(pasteboard.writeObjects(items.compactMap { $0.item as? NSPasteboardWriting }))
         let received = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
         XCTAssertEqual(received, urls)
+        let filenames = NSPasteboard.PasteboardType("NSFilenamesPboardType")
+        XCTAssertEqual(pasteboard.propertyList(forType: filenames) as? [String], urls.map(\.path))
+        let source = FileDragArea.DragView()
+        let session = NSDraggingSession()
+        let external = source.draggingSession(session, sourceOperationMaskFor: .outsideApplication)
+        XCTAssertTrue(external.contains([.copy, .move]))
+        XCTAssertFalse(external.contains(.delete))
+        XCTAssertTrue(source.draggingSession(session, sourceOperationMaskFor: .withinApplication).contains(.move))
+    }
+
+    func testDropBackIntoSourceFolderSkipsOnlyItemsAlreadyThere() async throws {
+        let root = try makeDirectory()
+        let manager = FileManager.default
+        defer { try? manager.removeItem(at: root) }
+        let destination = root.appendingPathComponent("destination", isDirectory: true)
+        let folder = destination.appendingPathComponent("folder", isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        let original = destination.appendingPathComponent("original.txt")
+        try Data("original".utf8).write(to: original)
+        let returned = await fs.perform(.move(sources: [original, folder], destination: destination, isDrop: true))
+        XCTAssertEqual(returned.completed, 0)
+        XCTAssertTrue(returned.failures.isEmpty)
+        XCTAssertTrue(manager.fileExists(atPath: folder.path))
+        let ontoItself = await fs.perform(.move(sources: [folder], destination: folder, isDrop: true))
+        XCTAssertEqual(ontoItself.completed, 0)
+        XCTAssertTrue(ontoItself.failures.isEmpty)
+
+        let incoming = root.appendingPathComponent("incoming.txt")
+        let conflict = root.appendingPathComponent("original.txt")
+        try Data("incoming".utf8).write(to: incoming)
+        try Data("different".utf8).write(to: conflict)
+        let mixed = await fs.perform(.move(sources: [original, incoming, conflict], destination: destination, isDrop: true)) { source, target in
+            XCTAssertEqual(source.lastPathComponent, conflict.lastPathComponent)
+            XCTAssertEqual(target.lastPathComponent, original.lastPathComponent)
+            return false
+        }
+        XCTAssertTrue(mixed.failures.isEmpty)
+        XCTAssertEqual(mixed.completed, 1)
+        XCTAssertEqual(try String(contentsOf: original), "original")
+        XCTAssertEqual(try String(contentsOf: conflict), "different")
+        XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("incoming.txt")), "incoming")
+        let explicitMove = await fs.perform(.move(sources: [original], destination: destination))
+        XCTAssertEqual(explicitMove.failures.count, 1)
     }
 
     @MainActor
@@ -72,8 +115,17 @@ final class FileOperationsTests: XCTestCase {
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
         let sources = ["first file.txt", "second.txt"].map { root.appendingPathComponent($0) }
         for source in sources { try Data(source.lastPathComponent.utf8).write(to: source) }
-        let model = BrowserModel()
-        model.navigate(to: root)
+        let library = BrowserLibrary(preferences: .standard)
+        let model = BrowserModel(library: library)
+        let sourceWindow = BrowserModel(library: library)
+        sourceWindow.navigate(to: root)
+        model.navigate(to: destination)
+        let initialDeadline = ContinuousClock.now + .seconds(5)
+        while sourceWindow.isLoading && ContinuousClock.now < initialDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let filenames = Set(sources.map(\.lastPathComponent))
+        XCTAssertTrue(filenames.isSubset(of: Set(sourceWindow.items.map(\.name))))
         let providers = sources.map { FileSystem.item(at: $0).dragProvider }
         XCTAssertFalse(model.moveDroppedFiles([], to: destination))
         XCTAssertTrue(model.moveDroppedFiles([providers[0], NSItemProvider(object: "text" as NSString)], to: destination))
@@ -85,9 +137,12 @@ final class FileOperationsTests: XCTestCase {
         model.notice = nil
         XCTAssertTrue(model.moveDroppedFiles(providers, to: destination))
         let deadline = ContinuousClock.now + .seconds(5)
-        while FileManager.default.fileExists(atPath: sources.last!.path) && ContinuousClock.now < deadline {
+        while (!filenames.isDisjoint(with: sourceWindow.items.map(\.name)) || Set(model.items.map(\.name)) != filenames)
+                && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
+        XCTAssertTrue(filenames.isDisjoint(with: sourceWindow.items.map(\.name)))
+        XCTAssertEqual(Set(model.items.map(\.name)), filenames)
         for source in sources {
             XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
             XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent(source.lastPathComponent)),

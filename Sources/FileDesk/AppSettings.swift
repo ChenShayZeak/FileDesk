@@ -134,7 +134,7 @@ struct AppSettings: View {
                     }
                 ))
             } footer: {
-                Text("适用于使用系统文件查看器的 App。更改后可能需要重新打开来源 App。")
+                Text("适用于使用系统文件查看器的 App。如果 Safari 的下载列表仍在访达中显示文件，请按 ⌘Q 退出 Safari，再重新打开。")
             }
         }
         .onAppear { fileViewer = FileViewerPreference.isEnabled }

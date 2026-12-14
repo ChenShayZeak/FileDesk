@@ -57,7 +57,6 @@ private struct BrowserWindow: View {
         BrowserView(model: model)
             .focusedSceneValue(\.fileBrowser, model)
             .task {
-                appDelegate.models.add(model)
                 appDelegate.openBrowser = { [openWindow] in openWindow(id: "file-desk") }
                 if !model.isLoading { model.refresh() }
                 if let action = appDelegate.pendingCommand {
@@ -84,7 +83,22 @@ private struct BrowserCommands: Commands {
     }
 
     var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button("选择文件夹…") {
+                withBrowser { $0.chooseDirectory() }
+            }
+            .keyboardShortcut("o", modifiers: .command)
+        }
         CommandGroup(after: .toolbar) {
+            Picker("排序方式", selection: Binding(
+                get: { model?.sort.field ?? .name },
+                set: { model?.sort = FileSort($0) }
+            )) {
+                ForEach(FileSort.Field.allCases, id: \.self) { field in
+                    Text(LocalizedStringKey(field.rawValue)).tag(field)
+                }
+            }
+            .disabled(model == nil)
             Toggle("显示隐藏文件", isOn: Binding(get: { model?.showHidden ?? false },
                                                set: { model?.showHidden = $0 }))
                 .disabled(model == nil)
@@ -102,7 +116,7 @@ private struct BrowserCommands: Commands {
 @MainActor
 final class FileDeskAppDelegate: NSObject, NSApplicationDelegate {
     let library = BrowserLibrary(preferences: .standard)
-    let models = NSHashTable<BrowserModel>.weakObjects()
+    var models: NSHashTable<BrowserModel> { library.windows }
     var pendingCommand: ((BrowserModel) -> Void)?
     var openBrowser: (() -> Void)?
 

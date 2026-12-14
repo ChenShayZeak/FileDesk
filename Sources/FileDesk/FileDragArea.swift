@@ -74,7 +74,7 @@ struct FileDragArea: NSViewRepresentable {
         }
 
         func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-            context == .withinApplication ? [.move, .copy, .link, .generic] : [.copy, .link, .generic]
+            [.move, .copy, .link, .generic]
         }
     }
 }

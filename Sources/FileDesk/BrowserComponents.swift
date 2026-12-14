@@ -78,6 +78,50 @@ struct SlidingPanel: Layout {
     }
 }
 
+struct SearchScopePicker: View {
+    @Binding var selection: SearchScope
+    @Namespace private var indicator
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 0) {
+            option("当前文件夹", scope: .current)
+            option("全局", scope: .global)
+        }
+        .background {
+            Capsule()
+                .fill(colorScheme == .dark ? Color.white.opacity(0.18) : Color.white)
+                .shadow(color: .black.opacity(0.12), radius: 1.5, y: 1)
+                .matchedGeometryEffect(id: selection, in: indicator, isSource: false)
+        }
+        .padding(3)
+        .background(Color.primary.opacity(0.08), in: Capsule())
+        .overlay { Capsule().strokeBorder(.separator.opacity(0.5), lineWidth: 0.5).allowsHitTesting(false) }
+        .fixedSize()
+        .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: selection)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("搜索范围")
+    }
+
+    private func option(_ title: LocalizedStringKey, scope: SearchScope) -> some View {
+        let selected = selection == scope
+        return Button {
+            selection = scope
+        } label: {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.primary.opacity(selected ? 1 : 0.72))
+                .padding(.horizontal, 14)
+                .frame(height: 24)
+                .matchedGeometryEffect(id: scope, in: indicator)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
 struct ToolButton: View {
     @Environment(\.browserAccent) private var accent
     let title: String

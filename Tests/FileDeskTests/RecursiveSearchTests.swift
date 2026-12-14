@@ -3,6 +3,56 @@ import XCTest
 
 final class RecursiveSearchTests: XCTestCase {
     @MainActor
+    func testSearchScopeAndFiltersResetTogether() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("Report.txt")
+        try Data().write(to: file)
+        let model = BrowserModel()
+        model.navigate(to: directory)
+        model.query = "Report"
+        model.tagFilter = "Work"
+        model.searchScope = .global
+        XCTAssertEqual(model.query, "Report")
+        XCTAssertEqual(model.tagFilter, "Work")
+        XCTAssertEqual(model.searchLocation(of: FileSystem.item(at: file)), file.deletingLastPathComponent().path)
+
+        model.endSearch()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while model.isLoading && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(model.isSearching)
+        XCTAssertEqual(model.searchScope, .current)
+        XCTAssertEqual(model.items.map(\.name), ["Report.txt"])
+    }
+
+    @MainActor
+    func testSpotlightAcceptsSingleAndCombinedSearchConditions() async throws {
+        let unique = UUID().uuidString
+        for (term, tag) in [(unique, nil as String?), ("", unique), (unique, unique)] {
+            let results = try await FileSystem.searchMac(term: term, tag: tag, showHidden: false, sort: .name) { _ in }
+            XCTAssertTrue(results.isEmpty)
+        }
+    }
+
+    @MainActor
+    func testReusableTagsAreSharedAndPersisted() throws {
+        let suite = UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let library = BrowserLibrary(preferences: preferences)
+        let first = BrowserModel(library: library)
+        let second = BrowserModel(library: library)
+        first.rememberTag(" Work ")
+        second.rememberTag("work")
+        second.rememberTag(" ")
+        XCTAssertEqual(second.availableTags, ["Work"])
+        XCTAssertEqual(BrowserModel(preferences: preferences).availableTags, ["Work"])
+    }
+
+    @MainActor
     func testSearchFindsDistinctPathsAndRespectsVisibilityAndNavigation() async throws {
         let manager = FileManager.default
         let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true).standardizedFileURL
@@ -56,6 +106,28 @@ final class RecursiveSearchTests: XCTestCase {
         try await waitForResults()
         XCTAssertEqual(model.items.map(\.url), [taggedFolder])
 
+        let report = directory.appendingPathComponent("A/Report.txt")
+        let five = ["归档", "二", "三", "四", "五"]
+        for url in [report, taggedFolder] {
+            let allowed = await FileSystem().perform(.setTags(item: url, tags: five))
+            XCTAssertEqual(allowed.completed, 1)
+            let rejected = await FileSystem().perform(.setTags(item: url, tags: five + ["六"]))
+            XCTAssertEqual(rejected.completed, 0)
+            XCTAssertEqual(Set(FileSystem.item(at: URL(fileURLWithPath: url.path)).tags), Set(five))
+        }
+        let similar = await FileSystem().perform(.setTags(item: directory.appendingPathComponent("Report.txt"), tags: ["归档中"]))
+        XCTAssertEqual(similar.completed, 1)
+        model.query = ""
+        model.tagFilter = "归档"
+        try await waitForResults()
+        XCTAssertEqual(Set(model.items.map(\.url)), [report, taggedFolder])
+        model.query = "Report"
+        try await waitForResults()
+        XCTAssertEqual(model.items.map(\.url), [report])
+        model.tagFilter = "Report"
+        try await waitForResults()
+        XCTAssertTrue(model.items.isEmpty)
+        model.tagFilter = nil
         model.query = "Report"
         model.query = ""
         try await waitForResults()

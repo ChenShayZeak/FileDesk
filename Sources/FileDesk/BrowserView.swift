@@ -13,9 +13,11 @@ struct BrowserView: View {
     @Environment(\.browserAccent) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
+    @State private var showSearchFilters = false
     @FocusState private var filesFocused: Bool
     @State private var prompt: BrowserPrompt?
     @State private var hoveredRecentPath: String?
+    @State private var paneDropFolder: URL?
     @State private var dropFolder: URL?
     @State private var pendingRename: URL?
     @State private var trashItems: [FileItem] = []
@@ -71,7 +73,7 @@ struct BrowserView: View {
             case .name(let namePrompt):
                 NameSheet(prompt: namePrompt) { model.perform(namePrompt.operation($0)) }
             case .tags(let item):
-                TagSheet(item: item) { model.perform(.setTags(item: item.url, tags: $0)) }
+                TagSheet(item: item, model: model) { model.perform(.setTags(item: item.url, tags: $0)) }
             case .changePassword(let item):
                 ChangePasswordSheet(item: item, isWorking: model.isWorking, error: model.sessionError) { old, new in
                     await model.changePassword(for: item, old: old, new: new)
@@ -156,13 +158,17 @@ struct BrowserView: View {
         .background { deselectionBackground }
         .onCommand(#selector(NSText.copy(_:)), perform: copy)
         .onCommand(#selector(NSText.paste(_:)), perform: paste)
-        .onChange(of: model.directory) { _, _ in filesFocused = true }
+        .onChange(of: model.directory) { _, _ in
+            showSearchFilters = false
+            filesFocused = true
+        }
     }
 
     private func browserContent(width: CGFloat) -> some View {
         // The viewport animates, but the grid reflows only once to the destination width.
         let gridWidth = max(0, width - (showSidebar ? sidebarWidth + panelSpacing : 0)
                                 - (showInspector ? inspectorWidth + panelSpacing : 0))
+        let filtersVisible = showSearchFilters || model.isSearching
         return HStack(spacing: 0) {
             SlidingPanel(axis: .horizontal, progress: showSidebar ? 1 : 0, anchor: .topTrailing) {
                 sidebar
@@ -177,14 +183,34 @@ struct BrowserView: View {
             .accessibilityHidden(!showSidebar)
             .animation(panelAnimation, value: showSidebar)
             VStack(spacing: 0) {
-                toolbar
-                    .background { deselectionBackground }
-                    .browserGlass(cornerRadius: panelCornerRadius)
-                    .padding(.bottom, panelSpacing)
+                VStack(spacing: 0) {
+                    toolbar
+                    SlidingPanel(axis: .vertical, progress: filtersVisible ? 1 : 0, anchor: .bottomLeading) {
+                        searchFilters
+                    }
+                    .clipped()
+                    .opacity(filtersVisible ? 1 : 0)
+                    .allowsHitTesting(filtersVisible)
+                    .disabled(!filtersVisible)
+                    .accessibilityHidden(!filtersVisible)
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: filtersVisible)
+                }
+                .background { deselectionBackground }
+                .browserGlass(cornerRadius: panelCornerRadius)
+                .padding(.bottom, panelSpacing)
                 HStack(spacing: 0) {
                     filePane(gridWidth: gridWidth)
                         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                         .background(.background)
+                        .contentShape(Rectangle())
+                        .onDrop(of: [.fileURL], delegate: FolderMoveDrop(folder: model.directory, model: model, target: $paneDropFolder))
+                        .overlay {
+                            if paneDropFolder == model.directory && dropFolder == nil {
+                                RoundedRectangle(cornerRadius: panelCornerRadius)
+                                    .strokeBorder(accent, lineWidth: 2)
+                                    .allowsHitTesting(false)
+                            }
+                        }
                         .clipShape(RoundedRectangle(cornerRadius: panelCornerRadius, style: .continuous))
                     SlidingPanel(axis: .horizontal, progress: showInspector ? 1 : 0) {
                         FileInspector(
@@ -408,11 +434,11 @@ struct BrowserView: View {
                 TextField("搜索文件名或标签", text: $model.query)
                     .textFieldStyle(.plain)
                     .focused($searchFocused)
-                    .accessibilityLabel("按名称或标签搜索当前文件夹及子文件夹")
-                    .onExitCommand {
-                        model.query = ""
-                        searchFocused = false
+                    .accessibilityLabel("搜索文件名或标签")
+                    .onChange(of: searchFocused) { _, focused in
+                        if focused { showSearchFilters = true }
                     }
+                    .onExitCommand(perform: endSearch)
                 if !model.query.isEmpty {
                     Button {
                         model.query = ""
@@ -453,29 +479,6 @@ struct BrowserView: View {
             ToolButton(title: String(localized: "刷新"), symbol: "arrow.clockwise", action: model.refreshBrowser)
                 .keyboardShortcut("r", modifiers: .command)
 
-            Menu {
-                Picker("排序方式", selection: $model.sort) {
-                    ForEach(FileSort.allCases) { sort in
-                        Text(LocalizedStringKey(sort.rawValue)).tag(sort)
-                    }
-                }
-                Toggle("显示隐藏文件", isOn: $model.showHidden)
-                Button("选择文件夹…") { model.chooseDirectory() }
-                    .keyboardShortcut("o", modifiers: [.command, .shift])
-                SettingsLink { Label("设置…", systemImage: "gearshape") }
-                Divider()
-                Button("粘贴文件", action: model.paste)
-                    .disabled(model.isWorking || model.readError != nil)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .frame(width: 30, height: 28)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("排序与更多操作")
-            .accessibilityLabel("排序与更多操作")
-
             ToolButton(title: showSidebar ? String(localized: "隐藏左侧栏") : String(localized: "显示左侧栏"), symbol: "sidebar.left", active: showSidebar) {
                 showSidebar.toggle()
             }
@@ -490,18 +493,49 @@ struct BrowserView: View {
         .frame(height: 44)
     }
 
+    private var searchFilters: some View {
+        @Bindable var model = model
+        return HStack(spacing: 12) {
+            SearchScopePicker(selection: $model.searchScope)
+                .help("全局搜索使用这台 Mac 的 Spotlight 索引")
+            Picker("标签筛选", selection: $model.tagFilter) {
+                Text("全部标签").tag(nil as String?)
+                ForEach(model.availableTags, id: \.self) { tag in
+                    Text(verbatim: tag).tag(Optional(tag))
+                }
+            }
+            .frame(maxWidth: 220)
+            Spacer(minLength: 0)
+            Button("取消", action: endSearch)
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 15)
+        .padding(.bottom, 9)
+    }
+
+    private func endSearch() {
+        model.endSearch()
+        searchFocused = false
+        showSearchFilters = false
+    }
+
     private func filePane(gridWidth: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 9) {
-                breadcrumbBar
+                if !model.isSearching { breadcrumbBar }
                 HStack(spacing: 9) {
-                    Text(model.directoryTitle)
-                        .font(.system(size: 29, weight: .bold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .accessibilityAddTraits(.isHeader)
-                        .help(model.directory.path)
-                    if model.canFavorite {
+                    Group {
+                        if model.isSearching {
+                            Text("筛选结果")
+                        } else {
+                            Text(model.directoryTitle).help(model.directory.path)
+                        }
+                    }
+                    .font(.system(size: 29, weight: .bold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .accessibilityAddTraits(.isHeader)
+                    if !model.isSearching && model.canFavorite {
                         ToolButton(
                             title: model.isFavorite ? String(localized: "移除收藏") : String(localized: "收藏当前文件夹"),
                             symbol: model.isFavorite ? "star.fill" : "star",
@@ -528,23 +562,27 @@ struct BrowserView: View {
             .padding(.bottom, 17)
 
             if let error = model.readError {
-                emptyState(symbol: "exclamationmark.folder", title: String(localized: "无法读取文件夹"), detail: error) {
+                emptyState(symbol: "exclamationmark.folder", title: model.isSearching ? String(localized: "搜索失败") : String(localized: "无法读取文件夹"), detail: error) {
                     Button("重新加载", action: model.refresh)
                 }
             } else if model.isLoading && model.items.isEmpty {
-                ProgressView(model.searchTerm.isEmpty ? String(localized: "正在读取…") : String(localized: "正在搜索子文件夹…"))
+                ProgressView(!model.isSearching ? String(localized: "正在读取…") : String(localized: "正在搜索…"))
                     .controlSize(.small)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.items.isEmpty {
                 Group {
-                    if model.searchTerm.isEmpty {
+                    if !model.isSearching {
                         emptyState(symbol: "folder", title: String(localized: "文件夹为空"), detail: String(localized: "这里还没有可见的文件。")) {
                             Button("新建文件夹", action: createFolder)
                                 .disabled(model.isWorking)
                         }
                     } else {
                         emptyState(symbol: "magnifyingglass", title: String(localized: "没有匹配的文件"), detail: String(localized: "试试其他文件名或标签。")) {
-                            Button("清除搜索") { model.query = "" }
+                            if model.tagFilter != nil {
+                                Button("清除标签筛选") { model.tagFilter = nil }
+                            } else {
+                                Button("清除搜索") { model.query = "" }
+                            }
                         }
                     }
                 }
@@ -616,8 +654,12 @@ struct BrowserView: View {
     private var fileTable: some View {
         @Bindable var model = model
 
-        return Table(of: FileItem.self, selection: $model.selection) {
-            TableColumn("名称") { (item: FileItem) in
+        let sortOrder = Binding<[FileSort]>(
+            get: { model.sort.field == .kind ? [] : [model.sort] },
+            set: { if let primary = $0.first { model.sort = primary } }
+        )
+        return Table(of: FileItem.self, selection: $model.selection, sortOrder: sortOrder) {
+            TableColumn("名称", sortUsing: FileSort(.name)) { (item: FileItem) in
                 Label {
                     HStack(spacing: 6) {
                         Text(item.name)
@@ -625,7 +667,7 @@ struct BrowserView: View {
                             .truncationMode(.middle)
                             .layoutPriority(1)
                         if item.isHidden { hiddenBadge }
-                        if !model.searchTerm.isEmpty { searchLocation(item) }
+                        if model.isSearching { searchLocation(item) }
                         if !item.tags.isEmpty {
                             Text(item.tags.joined(separator: " · "))
                                 .font(.caption)
@@ -640,17 +682,17 @@ struct BrowserView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .overlay { fileDragArea(for: item) }
-                .help(([model.searchTerm.isEmpty ? item.name : item.url.path] + item.tags).joined(separator: " · "))
+                .help(([!model.isSearching ? item.name : item.url.path] + item.tags).joined(separator: " · "))
             }
             .width(min: 125, ideal: 260)
-            TableColumn("修改日期") { (item: FileItem) in
+            TableColumn("修改时间", sortUsing: FileSort(.modified)) { (item: FileItem) in
                 Text(item.modified?.formatted(date: .numeric, time: .shortened) ?? "—")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .overlay { fileDragArea(for: item) }
             }
             .width(min: 97, ideal: 136)
-            TableColumn("大小") { (item: FileItem) in
+            TableColumn("大小", sortUsing: FileSort(.size)) { (item: FileItem) in
                 Text(item.formattedSize).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .overlay { fileDragArea(for: item) }
@@ -704,7 +746,7 @@ struct BrowserView: View {
         let padding: CGFloat = 20
         let columns = max(1, Int((width - 2 * padding + spacing) / (108 + spacing)))
         let layout = Array(repeating: GridItem(.flexible(), spacing: spacing), count: columns)
-        let tileHeight: CGFloat = model.searchTerm.isEmpty ? 100 : 124
+        let tileHeight: CGFloat = !model.isSearching ? 100 : 124
         let tiles = LazyVGrid(columns: layout, spacing: spacing) {
             ForEach(model.items) { item in
                 let selected = model.selection.contains(item.id)
@@ -722,7 +764,7 @@ struct BrowserView: View {
                             .lineLimit(2)
                             .multilineTextAlignment(.center)
                             .truncationMode(.middle)
-                        if !model.searchTerm.isEmpty { searchLocation(item) }
+                        if model.isSearching { searchLocation(item) }
                         if !item.tags.isEmpty {
                             Text(item.tags.joined(separator: " · "))
                                 .font(.caption2)
@@ -746,7 +788,7 @@ struct BrowserView: View {
                 .overlay { fileDragArea(for: item) }
                 .contextMenu { itemActions(selected ? model.selectedItems : [item]) }
                 .accessibilityAddTraits(selected ? .isSelected : [])
-                .help(([model.searchTerm.isEmpty ? item.name : item.url.path] + item.tags).joined(separator: " · "))
+                .help(([!model.isSearching ? item.name : item.url.path] + item.tags).joined(separator: " · "))
             }
         }
         .padding(.horizontal, padding)
@@ -940,9 +982,9 @@ struct BrowserView: View {
             if model.isWorking {
                 ProgressView().controlSize(.mini)
                 Text(model.workingMessage)
-            } else if model.isLoading && !model.searchTerm.isEmpty {
+            } else if model.isLoading && model.isSearching {
                 ProgressView().controlSize(.mini)
-                Text("正在搜索子文件夹…")
+                Text("正在搜索…")
             } else if let status = model.status {
                 Text(status).lineLimit(1)
             }
