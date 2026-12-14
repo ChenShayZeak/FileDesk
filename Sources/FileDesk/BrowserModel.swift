@@ -27,6 +27,30 @@ final class BrowserLibrary {
     let preferences: UserDefaults
     let fileSystem = FileSystem()
     let encryptedFiles = EncryptedFileSessions()
+    private(set) var checkingAtLaunch = false
+    private var pendingUpdate: AppRelease?
+
+    var canCheckForUpdate: Bool {
+        !checkingAtLaunch && !windows.allObjects.contains { $0.isWorking || $0.session != nil }
+    }
+
+    var updateReady: Bool { pendingUpdate != nil && canCheckForUpdate }
+
+    func checkForUpdateAtLaunch(app: URL = Bundle.main.bundleURL, updater: AppUpdater = AppUpdater()) async {
+        checkingAtLaunch = true
+        defer { checkingAtLaunch = false }
+        guard let current = try? AppUpdater.installedApp(launchedFrom: app).version,
+              let release = try? await updater.latest(),
+              release.version.compare(current, options: .numeric) == .orderedDescending else { return }
+        pendingUpdate = release
+    }
+
+    func takePendingUpdate() -> AppRelease? {
+        guard updateReady else { return nil }
+        defer { pendingUpdate = nil }
+        return pendingUpdate
+    }
+
     var savedTags: [String] {
         didSet { preferences.set(savedTags, forKey: "savedTags") }
     }
@@ -63,6 +87,8 @@ final class BrowserModel {
     private var history: [URL] = []
     private var historyIndex = 0
     private var load: Task<Void, Never>?
+    private var indexedPreview: Task<Void, Never>?
+    private(set) var scannedCount = 0
     private var allItems: [FileItem] = []
 
     private(set) var directory: URL
@@ -73,6 +99,19 @@ final class BrowserModel {
     }
     var recentFilePaths: [String] { recentFiles.map(\.path) }
     private(set) var items: [FileItem] = []
+    private static let searchPageSize = 500
+    private var searchLimit = BrowserModel.searchPageSize
+
+    var displayedItems: ArraySlice<FileItem> {
+        isSearching ? items.prefix(searchLimit) : items[...]
+    }
+
+    func showMoreResultsIfNeeded(after item: FileItem) {
+        guard isSearching, items.count >= searchLimit - 30,
+              displayedItems.suffix(30).contains(where: { $0.id == item.id }) else { return }
+        searchLimit += Self.searchPageSize
+    }
+
     var customFavorites: [Favorite] { library.customFavorites }
     private(set) var isLoading = false
     private(set) var isWorking = false
@@ -85,7 +124,7 @@ final class BrowserModel {
     private var selectionAnchor: URL?
     var selection: Set<URL> = [] {
         didSet {
-            let selected = items.filter { selection.contains($0.id) }
+            let selected = selection.isEmpty ? [] : items.filter { selection.contains($0.id) }
             selectedItems = selected.count == 1 ? [selected[0].checkingEncryption()] : selected
             if selectionAnchor.map(selection.contains) != true { selectionAnchor = selected.first?.id }
         }
@@ -128,8 +167,7 @@ final class BrowserModel {
     var searchScope: SearchScope = .current {
         didSet {
             guard searchScope != oldValue, isSearching else { return }
-            replaceItems([])
-            refresh()
+            updateSearch()
         }
     }
     var tagFilter: String? {
@@ -166,9 +204,8 @@ final class BrowserModel {
     }
 
     private func updateSearch() {
-        replaceItems(isSearching ? items.filter {
-            FileItem.matches(name: $0.name, tags: $0.tags, term: searchTerm, tag: tagFilter)
-        } : allItems)
+        searchLimit = Self.searchPageSize
+        replaceItems(isSearching ? [] : allItems)
         refresh()
     }
 
@@ -313,10 +350,15 @@ final class BrowserModel {
         notice = FileNotice(title: String(localized: "无法打开项目"), message: String(localized: "请选择普通文件夹或 .filedesk 加密文件。"))
     }
 
-    func checkForUpdate() async {
-        guard !isWorking, session == nil else { return }
+    var updateReady: Bool { library.updateReady }
+
+    func checkForUpdate(automatically: Bool = false) async {
+        guard library.canCheckForUpdate else { return }
+        // Restored windows can all observe the same release. Only the first may present it.
+        let pending = library.takePendingUpdate()
+        guard !automatically || pending != nil else { return }
         isWorking = true
-        updateStage = .checking
+        if pending == nil { updateStage = .checking }
         defer {
             isWorking = false
             updateStage = nil
@@ -325,7 +367,10 @@ final class BrowserModel {
         let alert = NSAlert()
         do {
             let (app, current) = try AppUpdater.installedApp(launchedFrom: Bundle.main.bundleURL)
-            if let release = try await updater.latest() {
+            let latest: AppRelease?
+            if let pending { latest = pending }
+            else { latest = try await updater.latest() }
+            if let release = latest {
                 if release.version.compare(current, options: .numeric) == .orderedDescending {
                     let confirm = NSAlert()
                     confirm.messageText = String(localized: "发现新版本 \(release.version)")
@@ -346,6 +391,7 @@ final class BrowserModel {
                         alert.informativeText = String(localized: "未能自动重启。请退出并重新打开文件桌。\n\(error.localizedDescription)")
                     }
                 } else {
+                    guard !automatically else { return }
                     alert.messageText = String(localized: "已是最新版本")
                     alert.informativeText = String(localized: "已安装版本为 \(current)。")
                 }
@@ -400,9 +446,25 @@ final class BrowserModel {
 
     func refresh() { refresh(animateVisibility: false) }
 
+    // The recursive scan remains authoritative for unindexed files.
+    private func previewSlowSearch() {
+        guard items.isEmpty, indexedPreview == nil else { return }
+        indexedPreview = Task { [weak self, directory, searchTerm, tagFilter, showHidden, sort] in
+            let hits = try? await FileSystem.searchMac(
+                term: searchTerm, tag: tagFilter, showHidden: showHidden, sort: sort,
+                previewIn: directory, onBatch: { _ in }
+            )
+            guard !Task.isCancelled, let self, self.items.isEmpty, let hits else { return }
+            self.replaceItems(hits)
+        }
+    }
+
     private func refresh(animateVisibility: Bool, selecting file: URL? = nil) {
         fileToScrollTo = nil
         load?.cancel()
+        indexedPreview?.cancel()
+        indexedPreview = nil
+        scannedCount = 0
         isLoading = true
         readError = nil
         let directory = self.directory
@@ -413,6 +475,12 @@ final class BrowserModel {
         let scope = searchScope
         let browsing = !isSearching
         load = Task { [weak self, fileSystem] in
+            defer {
+                if !Task.isCancelled {
+                    self?.indexedPreview?.cancel()
+                    self?.indexedPreview = nil
+                }
+            }
             do {
                 let snapshot: [FileItem]
                 if browsing {
@@ -426,22 +494,32 @@ final class BrowserModel {
                     self?.allItems = snapshot
                 } else {
                     try await Task.sleep(for: .milliseconds(180))
-                    var visible = Set(self?.items.map(\.id) ?? [])
-                    let publish: @MainActor ([FileItem]) -> Void = { [weak self] batch in
-                        guard !Task.isCancelled, !animateVisibility else { return }
-                        self?.items.append(contentsOf: batch.filter { visible.insert($0.id).inserted })
+                    // A refresh keeps the current rows until the replacement is ready.
+                    let preview = self?.items.isEmpty == true && !animateVisibility
+                    let publish: @MainActor ([FileItem]) -> Void = { [weak self] matches in
+                        guard preview, !Task.isCancelled, let self else { return }
+                        let limit = min(matches.count, self.searchLimit)
+                        guard limit > self.items.count else { return }
+                        self.replaceItems(Array(matches.prefix(limit)))
                     }
                     switch scope {
                     case .current:
-                        snapshot = try await FileSystem.search(directory, term: term, tag: tag, showHidden: showHidden,
-                                                               sort: sort, onBatch: publish)
+                        snapshot = try await FileSystem.search(
+                            directory, term: term, tag: tag, showHidden: showHidden, sort: sort,
+                            onScan: { [weak self] scanned in
+                                guard !Task.isCancelled, let self else { return }
+                                self.scannedCount = scanned
+                                if preview { self.previewSlowSearch() }
+                            }, onBatch: publish
+                        )
                     case .global:
                         snapshot = try await FileSystem.searchMac(term: term, tag: tag, showHidden: showHidden,
                                                                   sort: sort, onBatch: publish)
                     }
                 }
+                try Task.checkCancellation()
+                let tags = try await FileSystem.tags(in: snapshot)
                 guard !Task.isCancelled, let self else { return }
-                let tags = Set(snapshot.flatMap(\.tags))
                 if browsing { self.listedTags = tags } else { self.listedTags.formUnion(tags) }
                 let animate = animateVisibility && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 withAnimation(animate ? .easeInOut(duration: 0.24) : nil) {

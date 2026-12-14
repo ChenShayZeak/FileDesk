@@ -8,8 +8,8 @@ struct BrowserView: View {
     @AppStorage("showSidebar") private var showSidebar = true
     @AppStorage("showInspector") private var showInspector = true
     @AppStorage("gridLayout") private var gridLayout = false
-    @AppStorage("showPathHistory") private var showPathHistory = false
     @Environment(\.undoManager) private var undoManager
+    @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.browserAccent) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
@@ -65,6 +65,10 @@ struct BrowserView: View {
             rename(item)
         }
         .onChange(of: model.selection) { pendingRename = nil }
+        .onChange(of: model.updateReady && controlActiveState == .key && !browserDialogPresented && model.preview == nil,
+                  initial: true) { _, ready in
+            if ready { Task { await model.checkForUpdate(automatically: true) } }
+        }
         .quickLookPreview($model.preview)
         .sheet(item: $prompt) { prompt in
             switch prompt.content {
@@ -242,16 +246,6 @@ struct BrowserView: View {
                             .allowsHitTesting(false)
                     }
                 }
-                SlidingPanel(axis: .vertical, progress: showPathHistory ? 1 : 0) {
-                    pathHistory
-                        .background { deselectionBackground }
-                        .browserGlass(cornerRadius: panelCornerRadius)
-                        .padding(.top, panelSpacing)
-                }
-                .clipped()
-                .disabled(!showPathHistory)
-                .accessibilityHidden(!showPathHistory)
-                .animation(panelAnimation, value: showPathHistory)
                 Group {
                     if let stage = model.updateStage {
                         HStack(spacing: 12) {
@@ -485,9 +479,6 @@ struct BrowserView: View {
             ToolButton(title: showInspector ? String(localized: "隐藏详细信息") : String(localized: "显示详细信息"), symbol: "sidebar.right", active: showInspector) {
                 showInspector.toggle()
             }
-            ToolButton(title: showPathHistory ? String(localized: "隐藏历史路径") : String(localized: "显示历史路径"), symbol: "rectangle.bottomthird.inset.filled", active: showPathHistory) {
-                showPathHistory.toggle()
-            }
         }
         .padding(.horizontal, 15)
         .frame(height: 44)
@@ -658,49 +649,66 @@ struct BrowserView: View {
             get: { model.sort.field == .kind ? [] : [model.sort] },
             set: { if let primary = $0.first { model.sort = primary } }
         )
-        return Table(of: FileItem.self, selection: $model.selection, sortOrder: sortOrder) {
-            TableColumn("名称", sortUsing: FileSort(.name)) { (item: FileItem) in
-                Label {
-                    HStack(spacing: 6) {
-                        Text(item.name)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .layoutPriority(1)
-                        if item.isHidden { hiddenBadge }
-                        if model.isSearching { searchLocation(item) }
-                        if !item.tags.isEmpty {
-                            Text(item.tags.joined(separator: " · "))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                } icon: {
-                    Image(systemName: item.symbol)
-                        .foregroundStyle(item.isFolder ? accent : Color.secondary)
-                        .frame(width: 19)
+        let nameColumn = TableColumn("名称", sortUsing: FileSort(.name)) { (item: FileItem) in
+            Label {
+                HStack(spacing: 6) {
+                    Text(item.name)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .layoutPriority(1)
+                    if item.isHidden { hiddenBadge }
+                    if !item.tags.isEmpty { FileNameTags(tags: item.tags) }
                 }
+            } icon: {
+                Image(systemName: item.symbol)
+                    .foregroundStyle(item.isFolder ? accent : Color.secondary)
+                    .frame(width: 19)
+            }
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .clipped()
+            .overlay { fileDragArea(for: item) }
+            .onAppear { model.showMoreResultsIfNeeded(after: item) }
+            .help(([!model.isSearching ? item.name : item.url.path] + item.tags).joined(separator: " · "))
+        }
+        .width(min: 125, ideal: 260)
+        let modifiedColumn = TableColumn("修改时间", sortUsing: FileSort(.modified)) { (item: FileItem) in
+            Text(item.modified?.formatted(date: .numeric, time: .shortened) ?? "—")
+                .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .overlay { fileDragArea(for: item) }
-                .help(([!model.isSearching ? item.name : item.url.path] + item.tags).joined(separator: " · "))
-            }
-            .width(min: 125, ideal: 260)
-            TableColumn("修改时间", sortUsing: FileSort(.modified)) { (item: FileItem) in
-                Text(item.modified?.formatted(date: .numeric, time: .shortened) ?? "—")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .overlay { fileDragArea(for: item) }
-            }
-            .width(min: 97, ideal: 136)
-            TableColumn("大小", sortUsing: FileSort(.size)) { (item: FileItem) in
-                Text(item.formattedSize).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .overlay { fileDragArea(for: item) }
-            }
-            .width(min: 52, ideal: 72)
-        } rows: {
-            ForEach(model.items) { item in
-                TableRow(item).itemProvider { item.dragProvider }
+        }
+        .width(min: 97, ideal: 136)
+        let sizeColumn = TableColumn("大小", sortUsing: FileSort(.size)) { (item: FileItem) in
+            Text(item.formattedSize).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .overlay { fileDragArea(for: item) }
+        }
+        .width(min: 52, ideal: 72)
+        let rows = ForEach(model.displayedItems) { item in
+            TableRow(item).itemProvider { item.dragProvider }
+        }
+
+        return Group {
+            if model.isSearching {
+                Table(of: FileItem.self, selection: $model.selection, sortOrder: sortOrder) {
+                    nameColumn
+                    TableColumn("路径") { (item: FileItem) in
+                        searchLocation(item)
+                            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                            .clipped()
+                            .overlay { fileDragArea(for: item) }
+                            .help(item.url.deletingLastPathComponent().path)
+                    }
+                    .width(min: 85, ideal: 180)
+                    modifiedColumn
+                    sizeColumn
+                } rows: { rows }
+            } else {
+                Table(of: FileItem.self, selection: $model.selection, sortOrder: sortOrder) {
+                    nameColumn
+                    modifiedColumn
+                    sizeColumn
+                } rows: { rows }
             }
         }
         .contextMenu(forSelectionType: URL.self) { selection in
@@ -748,7 +756,7 @@ struct BrowserView: View {
         let layout = Array(repeating: GridItem(.flexible(), spacing: spacing), count: columns)
         let tileHeight: CGFloat = !model.isSearching ? 100 : 124
         let tiles = LazyVGrid(columns: layout, spacing: spacing) {
-            ForEach(model.items) { item in
+            ForEach(model.displayedItems) { item in
                 let selected = model.selection.contains(item.id)
                 Button {
                     filesFocused = true
@@ -764,7 +772,7 @@ struct BrowserView: View {
                             .lineLimit(2)
                             .multilineTextAlignment(.center)
                             .truncationMode(.middle)
-                        if model.isSearching { searchLocation(item) }
+                        if model.isSearching { searchLocation(item).font(.caption2) }
                         if !item.tags.isEmpty {
                             Text(item.tags.joined(separator: " · "))
                                 .font(.caption2)
@@ -788,6 +796,7 @@ struct BrowserView: View {
                 .overlay { fileDragArea(for: item) }
                 .contextMenu { itemActions(selected ? model.selectedItems : [item]) }
                 .accessibilityAddTraits(selected ? .isSelected : [])
+                .onAppear { model.showMoreResultsIfNeeded(after: item) }
                 .help(([!model.isSearching ? item.name : item.url.path] + item.tags).joined(separator: " · "))
             }
         }
@@ -799,7 +808,7 @@ struct BrowserView: View {
                 tiles
                     .frame(minHeight: viewport.size.height, alignment: .top)
                     .overlay {
-                        GridSelectionArea(items: model.items, columns: columns, tileHeight: tileHeight,
+                        GridSelectionArea(items: model.displayedItems, columns: columns, tileHeight: tileHeight,
                                           spacing: spacing, inset: padding, accent: accent, model: model) {
                             filesFocused = true
                         }
@@ -847,7 +856,6 @@ struct BrowserView: View {
 
     private func searchLocation(_ item: FileItem) -> some View {
         Text(model.searchLocation(of: item))
-            .font(.caption2)
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .truncationMode(.middle)
@@ -932,49 +940,6 @@ struct BrowserView: View {
         !searchFocused && !browserDialogPresented && model.session == nil && model.preview == nil
     }
 
-    private var pathHistory: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("历史路径")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .accessibilityAddTraits(.isHeader)
-            if model.recentPaths.isEmpty {
-                Text("通过 ⌘⇧G 前往的文件夹会显示在这里。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(model.recentPaths, id: \.self) { path in
-                            HStack(spacing: 6) {
-                                Button {
-                                    if !model.goToFolder(path) {
-                                        model.notice = FileNotice(title: String(localized: "无法前往文件夹"), message: path)
-                                    }
-                                } label: {
-                                    Label(path, systemImage: "folder")
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .help(path)
-                                ToolButton(title: String(localized: "移除历史记录 \(path)"), symbol: "xmark") {
-                                    model.removeRecentPath(path)
-                                }
-                            }
-                        }
-                    }
-                }
-                .frame(height: CGFloat(min(model.recentPaths.count, 4)) * 28)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 15)
-        .padding(.vertical, 8)
-    }
-
     private var statusBar: some View {
         HStack(spacing: 10) {
             let count = model.selection.count
@@ -984,7 +949,11 @@ struct BrowserView: View {
                 Text(model.workingMessage)
             } else if model.isLoading && model.isSearching {
                 ProgressView().controlSize(.mini)
-                Text("正在搜索…")
+                if model.scannedCount > 0 {
+                    Text("已扫描 \(model.scannedCount) 个项目").monospacedDigit()
+                } else {
+                    Text("正在搜索…")
+                }
             } else if let status = model.status {
                 Text(status).lineLimit(1)
             }

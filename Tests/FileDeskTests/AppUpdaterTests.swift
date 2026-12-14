@@ -3,14 +3,11 @@ import XCTest
 @testable import FileDesk
 
 final class AppUpdaterTests: XCTestCase {
-    @MainActor
-    func testInstallReportsCompletedTransitionsAndSkipsCurrentVersion() async throws {
+    private func makeUpdateFixture(in root: URL) throws -> (URL, AppUpdater) {
         let manager = FileManager.default
-        let root = manager.temporaryDirectory.appending(path: UUID().uuidString)
         let repo = root.appending(path: "repo")
         let app = root.appending(path: "Installed.app")
         try manager.createDirectory(at: repo.appending(path: "scripts"), withIntermediateDirectories: true)
-        defer { try? manager.removeItem(at: root) }
         try manager.createDirectory(at: app.appending(path: "Contents"), withIntermediateDirectories: true)
         var info = ["CFBundleIdentifier": "local.filedesk.app", "CFBundleShortVersionString": "1.0.0",
                     "CFBundleExecutable": "FileDesk", "CFBundlePackageType": "APPL"]
@@ -39,7 +36,45 @@ final class AppUpdaterTests: XCTestCase {
             git.waitUntilExit()
             XCTAssertEqual(git.terminationStatus, 0)
         }
-        let updater = AppUpdater(repository: repo.path)
+        return (app, AppUpdater(repository: repo.path))
+    }
+
+    @MainActor
+    func testLaunchOnlyOffersNewerReleaseOnceAcrossWindows() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (app, updater) = try makeUpdateFixture(in: root)
+        let library = BrowserLibrary(preferences: .standard)
+        let first = BrowserModel(library: library)
+        let second = BrowserModel(library: library)
+        await library.checkForUpdateAtLaunch(app: app, updater: updater)
+        XCTAssertTrue(first.updateReady)
+        XCTAssertTrue(second.updateReady)
+        XCTAssertEqual(library.takePendingUpdate()?.version, "1.1.0")
+        XCTAssertFalse(second.updateReady)
+        XCTAssertNil(library.takePendingUpdate())
+        XCTAssertEqual(try AppUpdater.installedVersion(at: app), "1.0.0")
+
+        for version in ["1.1.0", "1.2.0"] {
+            let info = ["CFBundleIdentifier": "local.filedesk.app", "CFBundleShortVersionString": version]
+            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                .write(to: app.appending(path: "Contents/Info.plist"))
+            let nextLaunch = BrowserLibrary(preferences: .standard)
+            await nextLaunch.checkForUpdateAtLaunch(app: app, updater: updater)
+            XCTAssertFalse(nextLaunch.updateReady)
+            XCTAssertTrue(nextLaunch.canCheckForUpdate)
+        }
+        let missing = AppUpdater(repository: root.appending(path: "missing").path)
+        await library.checkForUpdateAtLaunch(app: app, updater: missing)
+        XCTAssertFalse(library.updateReady)
+        XCTAssertTrue(library.canCheckForUpdate)
+    }
+
+    @MainActor
+    func testInstallReportsCompletedTransitionsAndSkipsCurrentVersion() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (app, updater) = try makeUpdateFixture(in: root)
         let latest = try await updater.latest()
         let release = try XCTUnwrap(latest)
         var stages: [UpdateStage] = []

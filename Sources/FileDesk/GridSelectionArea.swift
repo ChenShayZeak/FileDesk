@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Covers the grid document, including the empty space below its last row.
 struct GridSelectionArea: NSViewRepresentable {
-    let items: [FileItem]
+    let items: ArraySlice<FileItem>
     let columns: Int
     let tileHeight: CGFloat
     let spacing: CGFloat

@@ -78,6 +78,31 @@ struct SlidingPanel: Layout {
     }
 }
 
+struct FileNameTags: View {
+    let tags: [String]
+    @Environment(\.browserAccent) private var accent
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(tags.indices.reversed(), id: \.self) { last in
+                HStack(spacing: 4) {
+                    ForEach(tags[...last], id: \.self) { tag in
+                        Text(verbatim: tag)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(prominence == .increased ? Color.white.opacity(0.2) : accent.opacity(0.16), in: Capsule())
+                    }
+                }
+                .fixedSize()
+            }
+            Color.clear.frame(width: 0, height: 0)
+        }
+    }
+}
+
 struct SearchScopePicker: View {
     @Binding var selection: SearchScope
     @Namespace private var indicator

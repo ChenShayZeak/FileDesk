@@ -42,7 +42,8 @@ actor AppUpdater {
     }
 
     func latest() throws -> AppRelease? {
-        let refs = try run("/usr/bin/git", ["ls-remote", "--tags", "--refs", repository],
+        let refs = try run("/usr/bin/git", ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=15",
+                                           "ls-remote", "--tags", "--refs", repository],
                            in: FileManager.default.temporaryDirectory)
         return AppRelease.latest(in: refs)
     }

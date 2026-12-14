@@ -108,7 +108,7 @@ private struct BrowserCommands: Commands {
             Button("检查更新…") {
                 withBrowser { model in Task { await model.checkForUpdate() } }
             }
-            .disabled(appDelegate.models.allObjects.contains { $0.isWorking || $0.session != nil })
+            .disabled(!appDelegate.library.canCheckForUpdate)
         }
     }
 }
@@ -130,6 +130,7 @@ final class FileDeskAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.servicesProvider = self
+        Task { await library.checkForUpdateAtLaunch() }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {

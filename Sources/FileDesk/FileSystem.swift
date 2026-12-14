@@ -227,6 +227,7 @@ actor FileSystem {
     }
 
     static func search(_ directory: URL, term: String, tag: String? = nil, showHidden: Bool, sort: FileSort,
+                onScan: @MainActor (Int) -> Void = { _ in },
                 onBatch: @MainActor ([FileItem]) -> Void) async throws -> [FileItem] {
         var options: FileManager.DirectoryEnumerationOptions = [.skipsPackageDescendants]
         if !showHidden { options.insert(.skipsHiddenFiles) }
@@ -241,23 +242,44 @@ actor FileSystem {
         guard let entries else { throw CocoaError(.fileReadUnknown) }
 
         var matches: [FileItem] = []
-        var published = 0
         var nextUpdate = ContinuousClock.now
+        var nextProgress = nextUpdate + .milliseconds(500)
+        var scanned = 0
         while let url = entries.nextObject() as? URL {
             try Task.checkCancellation()
+            scanned += 1
+            if scanned.isMultiple(of: 256), ContinuousClock.now >= nextProgress {
+                await onScan(scanned)
+                nextProgress = .now + .milliseconds(500)
+            }
             guard FileItem.matches(name: url.lastPathComponent,
                                    tags: (try? url.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? [],
                                    term: term, tag: tag) else { continue }
             matches.append(Self.item(at: url))
             if ContinuousClock.now >= nextUpdate {
-                await onBatch(Array(matches[published...]))
-                published = matches.count
+                await onBatch(matches)
                 nextUpdate = .now + .milliseconds(200)
             }
         }
         if let rootError { throw rootError }
         try Task.checkCancellation()
-        return matches.sorted(using: sort)
+        return try sortedMatches(matches, sort: sort)
+    }
+
+    static func sortedMatches(_ matches: [FileItem], sort: FileSort) throws -> [FileItem] {
+        try matches.sorted { first, second in
+            try Task.checkCancellation()
+            return sort.compare(first, second) == .orderedAscending
+        }
+    }
+
+    static func tags(in items: [FileItem]) async throws -> Set<String> {
+        var tags = Set<String>()
+        for item in items where !item.tags.isEmpty {
+            try Task.checkCancellation()
+            tags.formUnion(item.tags)
+        }
+        return tags
     }
 
     static func item(at url: URL) -> FileItem {

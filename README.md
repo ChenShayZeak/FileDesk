@@ -11,14 +11,14 @@
 - **浏览与搜索**。在列表或网格中浏览文件，通过路径补全直达目录，按名称或访达标签递归搜索文件和文件夹。隐藏项目有独立标记，搜索结果显示所在目录。
 - **文件操作**。支持范围多选、复制粘贴、移动、重命名、标签、快速预览和移到废纸篓。可与访达互相复制粘贴，移动重名项目时可逐项选择替换或跳过。支持批量隐藏和取消隐藏，使用 macOS 隐藏属性，保留原文件名。
 - **加密与解压**。给单个文件创建受密码保护的 `.filedesk` 副本，解锁后可预览、编辑并重新加密。压缩包可用 7-Zip 就地解压。
-- **工作区与外观**。侧栏提供常用位置、收藏和最近使用。左右侧栏和底部历史路径面板均可收起。设置支持简体中文、英文、浅色或深色外观，以及自定义强调色。
+- **工作区与外观**。侧栏提供常用位置、收藏和最近使用。左右侧栏均可收起。设置支持简体中文、英文、浅色或深色外观，以及自定义强调色。
 
 ### 部署
 
-运行需要 **macOS 14 或更高版本**。从源码构建需要 Git 和 **Swift 5.9 或更高版本**。如果还没有安装开发工具，请先运行 `xcode-select --install`。构建 1.0.19：
+运行需要 **macOS 14 或更高版本**。从源码构建需要 Git 和 **Swift 5.9 或更高版本**。如果还没有安装开发工具，请先运行 `xcode-select --install`。构建 1.0.20：
 
 ```bash
-git clone --branch 1.0.19 --depth 1 https://github.com/ChenShayZeak/FileDesk.git
+git clone --branch 1.0.20 --depth 1 https://github.com/ChenShayZeak/FileDesk.git
 cd FileDesk
 bash scripts/build-app.sh
 open dist
@@ -26,9 +26,9 @@ open dist
 
 在打开的访达窗口中，将 `FileDesktop.app` 拖入「应用程序」。从那里双击启动，或用聚焦搜索 `FileDesktop`。首次访问桌面、文稿、下载或外接磁盘时，macOS 可能会请求权限。
 
-**更新已安装的客户端**。选择「帮助 → 检查更新…」。文件桌按版本号查找 GitHub 上最新的正式标签，经你确认后下载对应源码、编译、校验并替换本机应用。从 1.0.10 发起更新时，主窗口底部会显示各阶段的进度。安装成功后，旧进程退出，新版本自动启动。从 1.0.9 或更早版本升级到 1.0.10 时，由旧版执行更新。如果安装成功后没有自动重启，请退出文件桌，再从「应用程序」打开。更新需要网络、Git、Swift 开发工具和应用所在目录的写入权限。
+**更新已安装的客户端**。每次启动时，文件桌都会在后台检查 GitHub 上的正式版本标签。只有发现更高版本时才会弹窗。选择「安装更新」后，文件桌会下载对应源码、编译、校验并替换本机应用。选择「取消」可继续使用当前版本。也可随时通过「帮助 → 检查更新…」手动检查。从 1.0.10 发起更新时，主窗口底部会显示各阶段的进度。安装成功后，旧进程退出，新版本自动启动。从 1.0.9 或更早版本升级到 1.0.10 时，由旧版执行更新。如果安装成功后没有自动重启，请退出文件桌，再从「应用程序」打开。更新需要网络、Git、Swift 开发工具和应用所在目录的写入权限。
 
-**开发与发布**。在仓库根目录运行 `swift test`。打包脚本会把当前提交上的正式标签（如 `1.0.19` 或 `v1.0.19`）写入应用版本。更新器会跳过预发布标签。[源码](Sources/FileDesk) · [测试](Tests/FileDeskTests) · [打包脚本](scripts/build-app.sh)
+**开发与发布**。在仓库根目录运行 `swift test`。打包脚本会把当前提交上的正式标签（如 `1.0.20` 或 `v1.0.20`）写入应用版本。更新器会跳过预发布标签。[源码](Sources/FileDesk) · [测试](Tests/FileDeskTests) · [打包脚本](scripts/build-app.sh)
 
 ### 用法
 
@@ -42,7 +42,7 @@ open dist
 | 共享到其他 App | 选中一个或多个文件或文件夹，点击顶部共享按钮，或在右键菜单、底部「文件操作」中选择「共享…」。macOS 会列出支持当前所选项目的共享服务。共享 .filedesk 文件时传递的是加密副本。 |
 | 拖到其他 App | 从列表或网格把文件或文件夹拖入支持文件拖放的 App。多选后，从任一已选项开始拖动即可一起传递。拖出加密文件时传递的是原始 `.filedesk` 文件。 |
 | 移动与删除 | 选中一个或多个项目，拖到列表、网格或左侧栏中的目标文件夹即可移动，也可右键选择「移到…」。打开两个文件桌窗口时，拖到另一窗口的文件区空白处即可移入该窗口当前目录。目标已有同名项目时，核对来源和目标路径后选择「替换」或「跳过」，默认跳过。**替换文件夹会覆盖目标文件夹及其内容。** 单独选中项目后，再单击可重命名，快速双击可打开。按 `⌘⌫` 后，按回车确认移到废纸篓，Esc 取消。确认后按 `⌘Z` 可还原刚删除的一批项目。原位置已有同名项目时，原件保留在废纸篓。`⌘⇧N` 新建文件夹。 |
-| 收藏与历史 | 点目录标题旁的星标切换收藏。右上角可展开历史面板，重访通过「前往文件夹」访问过的路径，或点 × 删除记录。将鼠标移到「最近使用」的记录上，点右侧 × 即可移除记录并保留原文件。「最近使用」记录已打开的文件，随改名和删除同步。切回文件桌或按 `⌘R` 可同步访达中的变化。 |
+| 收藏与历史 | 点目录标题旁的星标切换收藏。按 `⌘⇧G` 可在「前往文件夹」中选择最近访问的路径。将鼠标移到「最近使用」的记录上，点右侧 × 即可移除记录并保留原文件。「最近使用」记录已打开的文件，随改名和删除同步。切回文件桌或按 `⌘R` 可同步访达中的变化。 |
 | 预览、标签与终端 | 双击普通文件会用默认应用打开。右侧可查看属性或快速预览。右键文件或文件夹选择「编辑标签…」，即可添加或移除访达标签。点右上角的终端按钮，在当前目录打开终端。 |
 | 关闭窗口与退出 | 点击红色关闭按钮可关闭主窗口。文件桌会继续运行，点击 Dock 中的文件桌图标可重新打开窗口。按 `⌘Q` 退出应用。 |
 | 从访达打开 | 右键点击文件夹，选择「用文件桌打开」，也可在「服务」子菜单中找到它。在终端运行 `open -b local.filedesk.app .` 可打开当前目录。 |
@@ -69,14 +69,14 @@ FileDesktop is a macOS file manager built with SwiftUI and AppKit. Browsing, sea
 - **Browsing and search.** Browse in list or grid view, jump to folders with path completion, and search subfolders by name or Finder tag. Hidden items have a badge. Search results show their enclosing folder.
 - **File operations.** Select ranges, copy and paste, move, rename, tag, preview, and move items to the Trash. Copy and paste between FileDesktop and Finder, or choose whether to replace each conflicting item when moving files. Hide or unhide multiple items using the macOS hidden flag while preserving filenames.
 - **Encryption and extraction.** Create a password-protected `.filedesk` copy of a file, unlock it to preview or edit, then save changes back to the encrypted copy. Extract archives in place with 7-Zip.
-- **Workspace and appearance.** The sidebar gives you common locations, favorites, and recently opened files. Both sidebars and the path history panel can be collapsed. Settings include English and Simplified Chinese, light and dark appearances, and a custom accent color.
+- **Workspace and appearance.** The sidebar gives you common locations, favorites, and recently opened files. Both sidebars can be collapsed. Settings include English and Simplified Chinese, light and dark appearances, and a custom accent color.
 
 ### Deployment
 
-FileDesktop runs on **macOS 14 or later**. Building from source requires Git and **Swift 5.9 or later**. If the developer tools are missing, run `xcode-select --install` first. To build version 1.0.19, run:
+FileDesktop runs on **macOS 14 or later**. Building from source requires Git and **Swift 5.9 or later**. If the developer tools are missing, run `xcode-select --install` first. To build version 1.0.20, run:
 
 ```bash
-git clone --branch 1.0.19 --depth 1 https://github.com/ChenShayZeak/FileDesk.git
+git clone --branch 1.0.20 --depth 1 https://github.com/ChenShayZeak/FileDesk.git
 cd FileDesk
 bash scripts/build-app.sh
 open dist
@@ -84,9 +84,9 @@ open dist
 
 Drag `FileDesktop.app` from the Finder window into Applications. Double-click it there or search for `FileDesktop` in Spotlight. macOS may ask for permission the first time you access Desktop, Documents, Downloads, or an external drive.
 
-**Update an installed copy.** Choose **Help → Check for Updates…**. FileDesktop finds the latest stable GitHub tag by version number. Once you confirm, it fetches that source, builds and verifies the app, and replaces the installed copy. When you start an update from 1.0.10, the main window shows progress along the bottom. After installation, the old process exits and the new version opens automatically. Upgrades to 1.0.10 from 1.0.9 or earlier use the older updater. If the app stays open after installation, quit it and reopen it from Applications. Updates require a network connection, Git, Swift developer tools, and write access to the installation directory.
+**Update an installed copy.** FileDesktop checks stable GitHub tags in the background on each launch and prompts you only when a newer version is available. Choose **Cancel** to stay on the current version or use **Help → Check for Updates…** to check manually. Once you confirm installation, it fetches that source, builds and verifies the app, and replaces the installed copy. When you start an update from 1.0.10, the main window shows progress along the bottom. After installation, the old process exits and the new version opens automatically. Upgrades to 1.0.10 from 1.0.9 or earlier use the older updater. If the app stays open after installation, quit it and reopen it from Applications. Updates require a network connection, Git, Swift developer tools, and write access to the installation directory.
 
-**Development and releases.** Run `swift test` at the repository root. The build script sets the app version from a stable tag on the current commit, such as `1.0.19` or `v1.0.19`. The updater skips prerelease tags. [Source](Sources/FileDesk) · [Tests](Tests/FileDeskTests) · [Build script](scripts/build-app.sh)
+**Development and releases.** Run `swift test` at the repository root. The build script sets the app version from a stable tag on the current commit, such as `1.0.20` or `v1.0.20`. The updater skips prerelease tags. [Source](Sources/FileDesk) · [Tests](Tests/FileDeskTests) · [Build script](scripts/build-app.sh)
 
 ### Usage
 
@@ -100,7 +100,7 @@ Drag `FileDesktop.app` from the Finder window into Applications. Double-click it
 | Share to another app | Select one or more files or folders, then click the toolbar share button or choose **Share…** from the context menu or **File Actions**. macOS lists sharing services that support the selection. Sharing a .filedesk file sends the encrypted file. |
 | Drag to another app | Drag files or folders from the list or grid into an app that accepts file drops. To drag a group, start on any selected item. Dragging an encrypted file shares the original encrypted file. |
 | Move and delete | Drag one or more selected items onto a folder in the list, grid, or sidebar, or right-click and choose **Move To…**. To move items between FileDesktop windows, drop them on empty space in the destination window’s file area. If a name already exists, check the source and destination paths, then choose **Replace** or **Skip**. Skip is the default. **Replacing a folder overwrites the destination folder and its contents.** Click a selected item again to rename it, or double-click to open it. Press `⌘⌫`, then Return to confirm or Esc to cancel. After confirming, press `⌘Z` to restore the batch. If an original path is occupied, its trashed item stays in the Trash. Press `⌘⇧N` to create a folder. |
-| Favorites and history | Click the star beside a folder title to toggle it as a favorite. Open the history panel from the top right to revisit paths entered with Go to Folder, or click × to remove an entry. Hover over a recent file and click × to remove its entry and keep the file. Recently opened files track renames and deletions. Switch back to FileDesktop or press `⌘R` to pick up changes from Finder. |
+| Favorites and history | Click the star beside a folder title to toggle it as a favorite. Press `⌘⇧G` to revisit recent paths in Go to Folder. Hover over a recent file and click × to remove its entry and keep the file. Recently opened files track renames and deletions. Switch back to FileDesktop or press `⌘R` to pick up changes from Finder. |
 | Preview, tags, and Terminal | Double-click a file to open it in the default app. Use the right panel for properties or Quick Look. Right-click a file or folder and choose **Edit Tags…** to add or remove Finder tags. The terminal button at the top right opens Terminal in the current folder. |
 | Close the window and quit | Click the red close button to close the main window. FileDesktop keeps running. Click its Dock icon to reopen the window, or press `⌘Q` to quit the app. |
 | Open from Finder | Right-click a folder and choose **Open in FileDesktop**. It may appear in the **Services** submenu. From Terminal, run `open -b local.filedesk.app .` to open the working directory. |

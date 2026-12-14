@@ -35,7 +35,6 @@
 "加密文件" = "Encrypt File";
 "加密文件…" = "Encrypt File…";
 "加密文件的格式不受支持，或文件不完整。" = "The encrypted file is incomplete or its format is unsupported.";
-"历史路径" = "Path History";
 "压缩包内没有可解压的 TAR 文件。" = "The archive does not contain a TAR file to extract.";
 "原加密文件已被移动、删除或修改，无法安全写回。临时副本中的修改已保留。" = "The encrypted original was moved, deleted, or changed. Your changes are still in the temporary copy.";
 "原文件或加密副本已变化或无法读取，已取消移到废纸篓。" = "The original or encrypted copy changed or could not be read. The original was kept.";
@@ -110,7 +109,6 @@
 "新建文件夹" = "New Folder";
 "无法从安装包中安装 7zz，请重试。" = "Couldn’t install 7zz from the package. Try again.";
 "无法创建输出文件。" = "Couldn’t create the output file.";
-"无法前往文件夹" = "Couldn’t Go to Folder";
 "无法复制到剪贴板" = "Couldn’t Copy to Clipboard";
 "无法复制路径" = "Couldn’t Copy Path";
 "无法打开项目" = "Couldn’t Open Item";
@@ -118,7 +116,6 @@
 "无法读取文件夹" = "Couldn’t Read Folder";
 "无法预览此文件。可用默认应用打开。" = "Preview unavailable. You can open this file in its default app.";
 "旧密码" = "Current Password";
-"显示历史路径" = "Show Path History";
 "显示详细信息" = "Show Details";
 "显示隐藏文件" = "Show Hidden Files";
 "暂无可更新的版本" = "No Updates Available";
@@ -151,7 +148,6 @@
 "移到废纸篓" = "Move to Trash";
 "移到废纸篓…" = "Move to Trash…";
 "移到这里" = "Move Here";
-"移除历史记录 %@" = "Remove %@ from history";
 "移除收藏" = "Remove from Favorites";
 "移除标签 %@" = "Remove tag %@";
 "粘贴文件" = "Paste Files";
@@ -186,13 +182,11 @@
 "选择文件或文件夹以查看属性。" = "Select a file or folder to see its details.";
 "选择目标文件夹" = "Choose a destination folder";
 "选择要浏览的文件夹" = "Choose a folder to browse";
-"通过 ⌘⇧G 前往的文件夹会显示在这里。" = "Folders visited with ⇧⌘G appear here.";
 "部分项目操作失败" = "Some Items Couldn’t Be Processed";
 "重命名" = "Rename";
 "重命名…" = "Rename…";
 "重新加载" = "Reload";
 "隐藏" = "Hidden";
-"隐藏历史路径" = "Hide Path History";
 "隐藏详细信息" = "Hide Details";
 "在终端中打开当前文件夹" = "Open Current Folder in Terminal";
 "无法打开终端" = "Couldn’t Open Terminal";
@@ -259,6 +253,7 @@
 "是否保存对文本的修改？" = "Save changes to this text?";
 "不保存并关闭" = "Close Without Saving";
 "修改时间" = "Date Modified";
+"路径" = "Path";
 "快速添加标签" = "Quick Add Tag";
 "清除标签筛选" = "Clear Tag Filter";
 "标签筛选" = "Filter by Tag";
@@ -271,3 +266,4 @@
 "正在搜索…" = "Searching…";
 "搜索失败" = "Search Failed";
 "无法启动 Spotlight，请检查系统搜索设置。" = "Could not start Spotlight. Check your search settings.";
+"已扫描 %lld 个项目" = "Scanned %lld items";

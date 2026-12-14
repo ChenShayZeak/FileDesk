@@ -2,6 +2,62 @@ import XCTest
 @testable import FileDesk
 
 final class RecursiveSearchTests: XCTestCase {
+    func testIndexedPreviewRespectsFolderBoundariesAndVisibility() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? manager.removeItem(at: root) }
+        for folder in ["child", ".hidden", "Test.app"] {
+            try manager.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        func included(_ path: String, showHidden: Bool = false) -> Bool {
+            FileSystem.isSearchDescendant(root.appendingPathComponent(path).standardizedFileURL,
+                                          of: root.standardizedFileURL, showHidden: showHidden)
+        }
+        XCTAssertTrue(included("child/1234.txt"))
+        XCTAssertFalse(included("../1234.txt"))
+        XCTAssertFalse(included(".hidden/1234.txt"))
+        XCTAssertTrue(included(".hidden/1234.txt", showHidden: true))
+        XCTAssertFalse(included("Test.app/1234.txt", showHidden: true))
+    }
+
+    @MainActor
+    func testBroadSearchLoadsMoreOnScrollAndResetsForNewInput() async throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? manager.removeItem(at: root) }
+        let nested = root.appendingPathComponent("nested", isDirectory: true)
+        try manager.createDirectory(at: nested, withIntermediateDirectories: true)
+        for index in 0..<1050 {
+            try Data().write(to: nested.appendingPathComponent("1-file-\(index).txt"))
+        }
+        let model = BrowserModel()
+        model.navigate(to: root)
+        func waitForResults() async throws {
+            let deadline = ContinuousClock.now + .seconds(10)
+            while model.isLoading && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertFalse(model.isLoading)
+            XCTAssertNil(model.readError)
+        }
+        model.query = "1"
+        try await waitForResults()
+        XCTAssertEqual(model.items.count, 1050)
+        XCTAssertEqual(model.displayedItems.count, 500)
+        model.showMoreResultsIfNeeded(after: try XCTUnwrap(model.displayedItems.last))
+        XCTAssertEqual(model.displayedItems.count, 1000)
+        model.showMoreResultsIfNeeded(after: try XCTUnwrap(model.displayedItems.last))
+        XCTAssertEqual(model.displayedItems.map(\.id), model.items.map(\.id))
+
+        model.query = "1-file"
+        model.query = "1-file-1049"
+        try await waitForResults()
+        XCTAssertEqual(model.displayedItems.map(\.name), ["1-file-1049.txt"])
+        model.query = "1"
+        try await waitForResults()
+        XCTAssertEqual(model.displayedItems.count, 500)
+    }
+
     @MainActor
     func testSearchScopeAndFiltersResetTogether() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
